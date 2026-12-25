@@ -60,11 +60,11 @@ static const char k_index_html[] =
 "document.getElementById('tabs').innerHTML=TABS.map((t,i)=>`<button class='tab ${i===curTab?'on':''}' onclick='curTab=${i};render()'>${t}</button>`).join('');"
 "let h='';"
 "if(curTab===0){h+=tg('God Mode (Invincible)','god_mode')+tg('Infinite Health & No Bleed','inf_health_no_bleed')+ac('Instant Full Limb Heal','heal_limbs','HEAL')+tg('No Injury / Carry Slowdown','no_injury_slowdown')+sl('Walk Speed','speed_mult',1,3,0.25,'x')+sl('Sprint Boost','sprint_mult',1,3,0.25,'x');}"
-"else if(curTab===1){h+=tg('Infinite Ammo / No Reload','inf_ammo')+tg('No Recoil','no_recoil')+tg('No Spread','no_spread')+sl('Rapid Fire','fire_rate_mult',1,4,0.25,'x')+sl('Damage Multiplier','dmg_mult',1,100,1,'x')+tg('Infinite SWAT Gear','inf_swat_gear');}"
+"else if(curTab===1){h+=tg('Infinite Ammo / No Reload','inf_ammo')+tg('Shoot-to-Incapacitate (No Kill)','non_lethal_bullets')+tg('No Recoil','no_recoil')+tg('No Spread','no_spread')+sl('Rapid Fire','fire_rate_mult',1,4,0.25,'x')+sl('Damage Multiplier','dmg_mult',1,100,1,'x')+tg('Infinite SWAT Gear','inf_swat_gear');}"
 "else if(curTab===2){h+=tg('Master ESP Overlay','hud_overlay')+tg('2D Unit Boxes','show_boxes')+tg('Health Bars','show_health_bars')+tg('Hostile Snaplines','show_snaplines')+tg('Status & Distance Labels','show_names_dist')+tg('Show Suspects','show_suspects')+tg('Show Civilians','show_civilians')+tg('Show SWAT Team','show_swat')+tg('Hide Downed / Arrested','hide_downed')+tg('Evidence Wall Markers','evidence_markers')+tg('Objective Wall Markers','objective_markers');}"
 "else if(curTab===3){h+=tg('Solo AI Target Assist','assist_enabled')+ch('Activation Trigger','assist_mode',['Hold L2','Hold R1','Always'])+ch('Target Bone','assist_bone',['Head','Chest'])+tg('Draw FOV Circle','assist_fov_circle')+sl('FOV Radius','assist_fov_px',60,400,20,'px')+sl('Aim Smoothness','assist_smooth',1,12,0.5,'')+tg('Ignore Surrendered','assist_ignore_surrendered');}"
 "else if(curTab===4){h+=ac('Scan Level Weapons','scan_armory','SCAN');(S.armory||[]).forEach((w,i)=>{h+=`<div class='row'><label>${w}</label><button class='btn act' onclick='setVal(\"equip_armory\",${i})'>EQUIP</button></div>`;});if(!(S.armory||[]).length)h+='<div class=row><label style=color:var(--mut)>Tap SCAN while in a mission to list all loaded weapons.</label></div>';}"
-"else{h+=sl('Slow-Mo / Time Dilation','time_dilation',0.15,2,0.05,'x')+sl('Field of View (FOV)','fov',60,130,5,' deg')+tg('Freeze AI Movement','freeze_ai')+tg('Invisible to AI','ai_blind')+ac('Weaken All Hostiles','weaken_all')+ac('Open All Doors','open_doors')+ch('FPS Cap','fps_cap_idx',['Stock','40 FPS','60 FPS','120 FPS','Uncapped'])+tg('Disable VSync','vsync_off')+tg('No Motion Blur','no_motion_blur')+tg('No Depth of Field','no_dof')+tg('No Bloom / Lens Flare','no_bloom')+sl('Screen Percentage','screen_pct',50,100,5,'%')+ac('Activate CheatManager','enable_cheats');}"
+"else{h+=sl('Slow-Mo / Time Dilation','time_dilation',0.15,2,0.05,'x')+sl('Field of View (FOV)','fov',60,130,5,' deg')+tg('Freeze AI Movement','freeze_ai')+tg('Invisible to AI','ai_blind')+ac('Force Surrender All Suspects','surrender_all','SURR')+ac('Incapacitate All Suspects','incapacitate_all','INCAP')+ac('Weaken All Hostiles','weaken_all')+ac('Open All Doors','open_doors')+ch('FPS Cap','fps_cap_idx',['Stock','40 FPS','60 FPS','120 FPS','Uncapped'])+tg('Disable VSync','vsync_off')+tg('No Motion Blur','no_motion_blur')+tg('No Depth of Field','no_dof')+tg('No Bloom / Lens Flare','no_bloom')+sl('Screen Percentage','screen_pct',50,100,5,'%')+ac('Activate CheatManager','enable_cheats');}"
 "document.getElementById('panel').innerHTML=h;"
 "}"
 "async function refresh(){try{const r=await fetch('/api/state');S=await r.json();render();}catch(e){}}"
@@ -122,6 +122,7 @@ static void handle_api_set(const char *query) {
     else if (strcmp(key, "speed_mult") == 0)     g_mods.speed_mult = fv;
     else if (strcmp(key, "sprint_mult") == 0)    g_mods.sprint_mult = fv;
     else if (strcmp(key, "inf_ammo") == 0)       g_mods.inf_ammo = bv;
+    else if (strcmp(key, "non_lethal_bullets") == 0) g_mods.non_lethal_bullets = bv;
     else if (strcmp(key, "no_recoil") == 0)      g_mods.no_recoil = bv;
     else if (strcmp(key, "no_spread") == 0)      g_mods.no_spread = bv;
     else if (strcmp(key, "fire_rate_mult") == 0) g_mods.fire_rate_mult = fv;
@@ -157,6 +158,8 @@ static void handle_api_set(const char *query) {
     else if (strcmp(key, "screen_pct") == 0)     { g_mods.screen_pct = iv; g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "heal_limbs") == 0)     g_mods.req_heal_limbs = 1;
     else if (strcmp(key, "weaken_all") == 0)     g_mods.req_weaken_all = 1;
+    else if (strcmp(key, "surrender_all") == 0)  g_mods.req_surrender_all = 1;
+    else if (strcmp(key, "incapacitate_all") == 0) g_mods.req_incapacitate_all = 1;
     else if (strcmp(key, "open_doors") == 0)     g_mods.req_open_doors = 1;
     else if (strcmp(key, "enable_cheats") == 0)  g_mods.req_enable_cheats = 1;
     else if (strcmp(key, "scan_armory") == 0)    g_mods.req_scan_armory = 1;
@@ -173,7 +176,7 @@ static void handle_api_state(int fd) {
     int n = snprintf(buf, sizeof(buf),
         "{\"hud_frames\":%u,\"god_mode\":%d,\"inf_health_no_bleed\":%d,\"no_injury_slowdown\":%d,"
         "\"speed_mult\":%.2f,\"sprint_mult\":%.2f,"
-        "\"inf_ammo\":%d,\"no_recoil\":%d,\"no_spread\":%d,"
+        "\"inf_ammo\":%d,\"non_lethal_bullets\":%d,\"no_recoil\":%d,\"no_spread\":%d,"
         "\"fire_rate_mult\":%.2f,\"dmg_mult\":%.1f,\"inf_swat_gear\":%d,"
         "\"hud_overlay\":%d,\"show_boxes\":%d,\"show_health_bars\":%d,"
         "\"show_snaplines\":%d,\"show_names_dist\":%d,\"show_suspects\":%d,"
@@ -190,7 +193,7 @@ static void handle_api_state(int fd) {
         (unsigned)g_draw_frames,
         g_mods.god_mode, g_mods.inf_health_no_bleed, g_mods.no_injury_slowdown,
         g_mods.speed_mult, g_mods.sprint_mult,
-        g_mods.inf_ammo, g_mods.no_recoil, g_mods.no_spread,
+        g_mods.inf_ammo, g_mods.non_lethal_bullets, g_mods.no_recoil, g_mods.no_spread,
         g_mods.fire_rate_mult, g_mods.dmg_mult, g_mods.inf_swat_gear,
         g_mods.hud_overlay, g_mods.show_boxes, g_mods.show_health_bars,
         g_mods.show_snaplines, g_mods.show_names_dist, g_mods.show_suspects,

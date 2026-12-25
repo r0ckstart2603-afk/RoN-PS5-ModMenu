@@ -219,7 +219,7 @@ void ue_set_control_rotation(void *pc, const FRotator *rot) {
     void **vt = *(void ***)pc;
     if (!is_valid_ptr(vt)) return;
     fn_set_rot_t fn = (fn_set_rot_t)vt[VOFF_PC_SET_CONTROL_ROTATION / 8];
-    if (is_valid_ptr((void *)fn)) fn(pc, rot);
+    if (is_valid_code_ptr((void *)fn)) fn(pc, rot);
 }
 
 void ue_set_time_dilation(void *world, float dilation) {
@@ -232,7 +232,7 @@ void ue_set_time_dilation(void *world, float dilation) {
     void **vt = *(void ***)ws;
     if (!is_valid_ptr(vt)) return;
     fn_set_td_t set_td = (fn_set_td_t)vt[VOFF_WS_SET_TIME_DILATION / 8];
-    if (is_valid_ptr((void *)set_td)) set_td(ws, dilation);
+    if (is_valid_code_ptr((void *)set_td)) set_td(ws, dilation);
 }
 
 void ue_set_fov(float fov) {
@@ -286,7 +286,7 @@ void ue_enable_cheats(void *pc) {
     void **vt = *(void ***)pc;
     if (!is_valid_ptr(vt)) return;
     fn_enable_cheats_t fn = (fn_enable_cheats_t)vt[VOFF_PC_ENABLE_CHEATS / 8];
-    if (is_valid_ptr((void *)fn)) fn(pc);
+    if (is_valid_code_ptr((void *)fn)) fn(pc);
 }
 
 /* ============================================================================

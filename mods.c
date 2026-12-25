@@ -134,8 +134,8 @@ static void apply_cheat_manager_flags(void *pc) {
     if (g_mods.inf_ammo) p[OFF_CM_FLAGS_30] |= 0x08;
     else                 p[OFF_CM_FLAGS_30] &= ~0x08;
 
-    /* Global weapon damage multiplier */
-    if (g_mods.dmg_mult > 1.01f) {
+    /* Global weapon damage multiplier (disabled when Shoot-to-Incapacitate is ON) */
+    if (!g_mods.non_lethal_bullets && g_mods.dmg_mult > 1.01f) {
         p[OFF_CM_FLAGS_37] |= 0x01;
         fn_cm_float_t set_dmg = (fn_cm_float_t)(g_eboot_base + OFF_FN_CM_SET_DMG_MULT_WEAPONS);
         set_dmg(cm, g_mods.dmg_mult);
@@ -207,7 +207,7 @@ static void apply_player_and_weapon_mods(void *pawn) {
             void **hvt = *(void ***)hcomp;
             if (is_valid_ptr(hvt)) {
                 fn_set_limbs_max_t fn = (fn_set_limbs_max_t)hvt[VOFF_HEALTH_SET_LIMBS_MAX / 8];
-                if (is_valid_ptr((void *)fn)) fn(hcomp);
+                if (is_valid_code_ptr((void *)fn)) fn(hcomp);
             }
             if (g_mods.req_heal_limbs) {
                 g_mods.req_heal_limbs = 0;
@@ -309,8 +309,10 @@ static void apply_player_and_weapon_mods(void *pawn) {
             *(float *)(wp + OFF_WEP_REFIRE_DELAY) = bk->refire_delay;
         }
 
-        /* Damage Multiplier */
-        if (g_mods.dmg_mult > 1.01f && bk->damage > 0.0f) {
+        /* Damage Multiplier (or non-lethal cap when Shoot-to-Incapacitate is ON) */
+        if (g_mods.non_lethal_bullets) {
+            *(float *)(wp + OFF_WEP_DAMAGE) = (bk->damage > 0.0f && bk->damage < 22.0f) ? bk->damage : 22.0f;
+        } else if (g_mods.dmg_mult > 1.01f && bk->damage > 0.0f) {
             *(float *)(wp + OFF_WEP_DAMAGE) = bk->damage * g_mods.dmg_mult;
         } else {
             *(float *)(wp + OFF_WEP_DAMAGE) = bk->damage;
@@ -403,8 +405,16 @@ static void handle_armory(void *world, void *pawn) {
     }
 }
 
+typedef void (*fn_char_void_t)(void *ch);
+
 static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world, void *pc, void *pawn, uint32_t pad_buttons, uint8_t l2_analog) {
-    if (!g_mods.hud_overlay && !g_mods.assist_enabled) return;
+    bool do_surrender_all = (g_mods.req_surrender_all != 0);
+    bool do_incap_all     = (g_mods.req_incapacitate_all != 0);
+    if (do_surrender_all) g_mods.req_surrender_all = 0;
+    if (do_incap_all)     g_mods.req_incapacitate_all = 0;
+
+    if (!g_mods.hud_overlay && !g_mods.assist_enabled && !g_mods.non_lethal_bullets &&
+        !do_surrender_all && !do_incap_all) return;
     if (!is_valid_ptr(world) || !is_valid_ptr(pc) || !is_valid_ptr(pawn)) return;
 
     int32_t sw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
@@ -427,6 +437,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     fn_char_bool_t is_civilian     = (fn_char_bool_t)(g_eboot_base + OFF_FN_RON_CHAR_IS_CIVILIAN);
     fn_char_bool_t is_dead         = (fn_char_bool_t)(g_eboot_base + OFF_FN_RON_CHAR_IS_DEAD);
     fn_char_float_t get_hp         = (fn_char_float_t)(g_eboot_base + OFF_FN_RON_CHAR_GET_CURRENT_HEALTH);
+    fn_char_void_t fn_incapacitate = (fn_char_void_t)(g_eboot_base + OFF_FN_RON_CHAR_INCAPACITATE);
     fn_fmem_free_t ffree           = (fn_fmem_free_t)(g_eboot_base + OFF_FN_FMEMORY_FREE);
 
     void *char_cls = get_char_cls();
@@ -440,6 +451,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     }
 
     int suspects_alive = 0, civs_alive = 0;
+    int surrendered_cnt = 0, incapped_cnt = 0;
     void   *best_target   = NULL;
     float   best_dist_2d  = g_mods.assist_fov_px;
     FVector best_aim_pos  = {0, 0, 0};
@@ -454,17 +466,77 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         bool suspect = is_suspect(ch) != 0;
         bool civ     = is_civilian(ch) != 0;
 
+        void *hcomp = *(void **)((uint8_t *)ch + OFF_RON_CHAR_HEALTH_COMP);
+        uint8_t hstat = 0;
+        if (is_valid_ptr(hcomp)) {
+            hstat = ((uint8_t *)hcomp)[OFF_HEALTH_STATUS];
+        }
+        bool incapped = (hstat == 3);
+
         bool arrested = false, surrendered = false;
         void **vt = *(void ***)ch;
         if (is_valid_ptr(vt)) {
             fn_char_bool_t fn_arr = (fn_char_bool_t)vt[VOFF_CHAR_IS_ARRESTED / 8];
             fn_char_bool_t fn_sur = (fn_char_bool_t)vt[VOFF_CHAR_IS_SURRENDERED / 8];
-            if (is_valid_ptr((void *)fn_arr)) arrested    = fn_arr(ch) != 0;
-            if (is_valid_ptr((void *)fn_sur)) surrendered = fn_sur(ch) != 0;
+            if (is_valid_code_ptr((void *)fn_arr)) arrested    = fn_arr(ch) != 0;
+            if (is_valid_code_ptr((void *)fn_sur)) surrendered = fn_sur(ch) != 0;
         }
 
-        if (suspect && !dead && !arrested) suspects_alive++;
-        if (civ && !dead && !arrested)     civs_alive++;
+        /* One-shot Force Surrender All Suspects */
+        if (do_surrender_all && suspect && !dead && !arrested && !incapped && !surrendered) {
+            if (is_valid_ptr(vt)) {
+                fn_char_void_t fn_sur_now = (fn_char_void_t)vt[VOFF_CHAR_SURRENDER / 8];
+                if (is_valid_code_ptr((void *)fn_sur_now)) {
+                    fn_sur_now(ch);
+                    surrendered_cnt++;
+                    surrendered = true;
+                }
+            }
+        }
+
+        /* One-shot Incapacitate All Suspects */
+        if (do_incap_all && suspect && !dead && !arrested && !incapped) {
+            if (is_valid_ptr(hcomp)) {
+                uint8_t *hp = (uint8_t *)hcomp;
+                hp[OFF_HEALTH_ENABLE_INCAP] |= 0x01;
+                *(float *)(hp + OFF_HEALTH_INCAP_MULT) = 1.05f;
+                float mhp = *(float *)(hp + OFF_HEALTH_MAX);
+                if (mhp < 20.0f || mhp > 10000.0f) mhp = 100.0f;
+                *(float *)(hp + OFF_HEALTH_CURRENT) = mhp * 0.5f;
+            }
+            fn_incapacitate(ch);
+            incapped_cnt++;
+            incapped = true;
+        }
+
+        /* Shoot-to-Incapacitate (Non-Lethal Bullets): any hit incapacitates ALIVE instead of killing */
+        if (g_mods.non_lethal_bullets && (suspect || civ) && !dead && !arrested && is_valid_ptr(hcomp)) {
+            uint8_t *hp = (uint8_t *)hcomp;
+            hp[OFF_HEALTH_ENABLE_INCAP] |= 0x01;
+            *(float *)(hp + OFF_HEALTH_INCAP_MULT) = 1.05f;
+            float cur = *(float *)(hp + OFF_HEALTH_CURRENT);
+            float mx  = *(float *)(hp + OFF_HEALTH_MAX);
+            if (mx >= 20.0f && mx <= 10000.0f) {
+                if (incapped) {
+                    /* Keep downed NPC alive even if hit by extra stray shots */
+                    if (cur < 20.0f) *(float *)(hp + OFF_HEALTH_CURRENT) = 20.0f;
+                } else {
+                    if (cur > 0.0f && cur < 20.0f) {
+                        *(float *)(hp + OFF_HEALTH_CURRENT) = 20.0f;
+                    }
+                    if (cur < mx - 1.5f) {
+                        *(float *)(hp + OFF_HEALTH_CURRENT) = mx * 0.5f;
+                        fn_incapacitate(ch);
+                        incapped = true;
+                    }
+                }
+            }
+        }
+
+        if (suspect && !dead && !arrested && !incapped) suspects_alive++;
+        if (civ && !dead && !arrested && !incapped)     civs_alive++;
+
+        if (!g_mods.hud_overlay && !g_mods.assist_enabled) continue;
 
         FVector loc = {0, 0, 0};
         if (!ue_get_actor_loc(ch, &loc)) continue;
@@ -483,8 +555,8 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         if (!ue_project_to_screen(pc, &head_w, &head_s)) continue;
         if (!ue_project_to_screen(pc, &feet_w, &feet_s)) continue;
 
-        /* Solo AI target assist candidate check (active hostile suspects only) */
-        if (g_mods.assist_enabled && suspect && !dead && !arrested) {
+        /* Solo AI target assist candidate check (active standing hostile suspects only) */
+        if (g_mods.assist_enabled && suspect && !dead && !arrested && !incapped) {
             if (!g_mods.assist_ignore_surrendered || !surrendered) {
                 FVector aim_w = (g_mods.assist_bone == 0) ? head_w : chest_w;
                 FVector2D aim_s;
@@ -502,7 +574,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
 
         /* Tactical Overlay filter */
         if (!g_mods.hud_overlay) continue;
-        if (g_mods.hide_downed && (dead || arrested)) continue;
+        if (g_mods.hide_downed && (dead || arrested || incapped)) continue;
         if (suspect && !g_mods.show_suspects) continue;
         if (civ && !g_mods.show_civilians)    continue;
         if (!suspect && !civ && !g_mods.show_swat) continue;
@@ -521,6 +593,9 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         } else if (arrested) {
             col = (FLinearColor){ 0.30f, 0.85f, 0.55f, 0.75f };
             tag = "CUFFED";
+        } else if (incapped) {
+            col = (FLinearColor){ 0.85f, 0.45f, 1.00f, 0.88f };
+            tag = "INCAP";
         } else if (suspect) {
             col = surrendered ? (FLinearColor){ 1.0f, 0.65f, 0.15f, 0.90f }
                               : (FLinearColor){ 1.0f, 0.18f, 0.22f, 0.95f };
@@ -546,7 +621,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
             ue_draw_rect(hud, bx - 6.0f, by, 4.0f, box_h, bg);
             ue_draw_rect(hud, bx - 5.0f, by + box_h * (1.0f - pct), 2.0f, box_h * pct, fg);
         }
-        if (g_mods.show_snaplines && suspect && !dead && !arrested) {
+        if (g_mods.show_snaplines && suspect && !dead && !arrested && !incapped) {
             FLinearColor lcol = { col.R, col.G, col.B, 0.50f };
             ue_draw_line(canvas, cx, (float)sh - 20.0f, (float)feet_s.X, (float)feet_s.Y, 1.2f, lcol);
         }
@@ -555,6 +630,13 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
             snprintf(lbl, sizeof(lbl), "%s %.0fm", tag, dist_m);
             ue_draw_text_shadow(hud, lbl, bx, by - 16.0f, 0.85f, col);
         }
+    }
+
+    if (do_surrender_all) {
+        ron_notify("Forced %d Suspects to Surrender!", surrendered_cnt);
+    }
+    if (do_incap_all) {
+        ron_notify("Incapacitated %d Suspects (Alive)!", incapped_cnt);
     }
 
     g_mods.live_suspects_alive = suspects_alive;

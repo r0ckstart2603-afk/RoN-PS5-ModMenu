@@ -55,6 +55,8 @@ typedef struct {
 enum {
     ACT_HEAL_LIMBS = 1,
     ACT_WEAKEN_ALL,
+    ACT_SURRENDER_ALL,
+    ACT_INCAPACITATE_ALL,
     ACT_OPEN_DOORS,
     ACT_ENABLE_CHEATS,
     ACT_SCAN_ARMORY,
@@ -150,6 +152,7 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
     case TAB_WEAPONS:
         sync_dmg_idx_from_state();
         ADD_TOGGLE("Infinite Ammo / No Reload", "Safe player-only native bInfiniteAmmo bit", g_mods.inf_ammo, 0);
+        ADD_TOGGLE("Shoot-to-Incapacitate (No Kill)", "Any bullet drops targets alive for zip-tie arrest", g_mods.non_lethal_bullets, 0);
         ADD_TOGGLE("No Recoil", "Zeroes weapon recoil & live camera kick", g_mods.no_recoil, 0);
         ADD_TOGGLE("No Spread (Laser Accurate)", "Zeroes hipfire, ADS & movement bullet spread", g_mods.no_spread, 0);
         ADD_FLOAT ("Rapid Fire Multiplier", "Increases weapon fire rate (1.0x - 4.0x)", g_mods.fire_rate_mult, 1.0f, 4.0f, 0.25f, "%.2fx", 0);
@@ -162,7 +165,7 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_TOGGLE("2D Unit Boxes", "Draw color-coded bounding boxes around units", g_mods.show_boxes, 0);
         ADD_TOGGLE("Health Bars", "Vertical HP bar next to each unit box", g_mods.show_health_bars, 0);
         ADD_TOGGLE("Hostile Snaplines", "Draw tactical tracers to active suspects", g_mods.show_snaplines, 0);
-        ADD_TOGGLE("Status & Distance Labels", "Show HOSTILE/SURR/CIV tag + distance (m)", g_mods.show_names_dist, 0);
+        ADD_TOGGLE("Status & Distance Labels", "Show HOSTILE/SURR/INCAP/CIV tag + distance (m)", g_mods.show_names_dist, 0);
         ADD_TOGGLE("Show Suspects", "Display armed & surrendered suspects", g_mods.show_suspects, 0);
         ADD_TOGGLE("Show Civilians", "Display civilians in yellow", g_mods.show_civilians, 0);
         ADD_TOGGLE("Show SWAT Team", "Display friendly SWAT officers in cyan", g_mods.show_swat, 0);
@@ -198,6 +201,8 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_FLOAT ("Field of View (FOV)", "Live camera FOV (60 - 130 deg)", g_mods.fov, 60.0f, 130.0f, 5.0f, "%.0f deg", 3);
         ADD_TOGGLE("Freeze AI Movement", "Freezes suspects & civilians in place", g_mods.freeze_ai, 0);
         ADD_TOGGLE("Invisible to AI (Blind AI)", "Hostiles ignore & will not target you", g_mods.ai_blind, 0);
+        ADD_ACTION("Force Surrender All Suspects", "Makes every suspect drop guns & kneel to zip-tie", ACT_SURRENDER_ALL);
+        ADD_ACTION("Incapacitate All Suspects", "Drops every suspect alive & zip-tieable", ACT_INCAPACITATE_ALL);
         ADD_ACTION("Weaken All Hostiles", "Drops all enemy health via CheatManager", ACT_WEAKEN_ALL);
         ADD_ACTION("Open All Mission Doors", "Unlocks & opens every door on the map", ACT_OPEN_DOORS);
         ADD_CHOICE("FPS Cap (t.MaxFPS)", "Unlock 120Hz or uncapped frame rate", g_mods.fps_cap_idx, k_fps_labels, 5, 1);
@@ -239,6 +244,10 @@ static void run_action(int action_id) {
         g_mods.req_heal_limbs = 1;
     } else if (action_id == ACT_WEAKEN_ALL) {
         g_mods.req_weaken_all = 1;
+    } else if (action_id == ACT_SURRENDER_ALL) {
+        g_mods.req_surrender_all = 1;
+    } else if (action_id == ACT_INCAPACITATE_ALL) {
+        g_mods.req_incapacitate_all = 1;
     } else if (action_id == ACT_OPEN_DOORS) {
         g_mods.req_open_doors = 1;
     } else if (action_id == ACT_ENABLE_CHEATS) {
@@ -258,6 +267,7 @@ static int count_active_mods(void) {
     if (g_mods.speed_mult > 1.01f) c++;
     if (g_mods.sprint_mult > 1.01f) c++;
     if (g_mods.inf_ammo) c++;
+    if (g_mods.non_lethal_bullets) c++;
     if (g_mods.no_recoil) c++;
     if (g_mods.no_spread) c++;
     if (g_mods.fire_rate_mult > 1.01f) c++;

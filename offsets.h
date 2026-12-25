@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define RON_MENU_VERSION "v1.4"
+#define RON_MENU_VERSION "v1.5"
 
 /* ============================================================================
  * Ready or Not (PPSA18605) v01.001.008 — Verified PS5 Offsets (eboot.bin)
@@ -49,6 +49,7 @@
 #define OFF_FN_RON_CHAR_GET_EQUIP_WEAPON     0x0438FD50ULL /* ABaseWeapon* (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_GET_EQUIP_ITEM       0x04397DE0ULL /* ABaseItem* (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_GET_CURRENT_HEALTH   0x0438F7A0ULL /* float (AReadyOrNotCharacter*) */
+#define OFF_FN_RON_CHAR_INCAPACITATE         0x04391420ULL /* void (AReadyOrNotCharacter*) — ProcessEvent Incapacitate */
 
 #define OFF_FN_INV_ADD_ITEM                  0x04094420ULL /* bool (UInventoryComponent*, ABaseItem*) */
 #define OFF_FN_INV_PUT_IN_HANDS              0x0408E730ULL /* void (UInventoryComponent*, ABaseItem*, bool bInstant, bool bForce, bool bMulticast) */
@@ -67,6 +68,7 @@
 #define VOFF_HEALTH_SET_LIMBS_MAX            0x05D0U /* UCharacterHealthComponent::SetCurrentLimbHealthToMax() */
 #define VOFF_CHAR_IS_ARRESTED                0x0C78U /* AReadyOrNotCharacter::IsArrested() */
 #define VOFF_CHAR_IS_SURRENDERED             0x0C90U /* AReadyOrNotCharacter::IsSurrendered() */
+#define VOFF_CHAR_SURRENDER                  0x1200U /* AReadyOrNotCharacter::Surrender() */
 #define VOFF_SCENE_GET_SOCKET_LOC            0x04E8U /* USceneComponent::GetSocketLocation(FName) */
 
 /* Struct Field Offsets (Verified from UE5 FPropertyParams reflection) */
@@ -116,6 +118,9 @@
 #define OFF_HEALTH_CURRENT                   0x00E0U /* float */
 #define OFF_HEALTH_MAX                       0x00E4U /* float */
 #define OFF_HEALTH_FLAGS                     0x00FCU /* uint8_t (bit 0 = bleeding/dead lock) */
+#define OFF_HEALTH_STATUS                    0x0160U /* uint8_t (0=Full,1=Injured,3=Incapacitated,4=Dead) */
+#define OFF_HEALTH_ENABLE_INCAP              0x0161U /* uint8_t (bit 0 = bEnableIncapacitation) */
+#define OFF_HEALTH_INCAP_MULT                0x0164U /* float (IncapacitationHealthMultiplier) */
 #define OFF_HEALTH_RIGHT_LEG                 0x0168U /* FLimbHealthData */
 #define OFF_HEALTH_LEFT_LEG                  0x019CU
 #define OFF_HEALTH_RIGHT_ARM                 0x01D0U

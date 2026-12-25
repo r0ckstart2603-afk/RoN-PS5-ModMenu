@@ -24,6 +24,7 @@ typedef struct {
     bool  no_spread;
     float fire_rate_mult;    /* 1.0 - 4.0 */
     float dmg_mult;          /* 1.0, 2.0, 5.0, 10.0, 50.0, 100.0 */
+    bool  non_lethal_bullets;/* Shoot-to-Incapacitate (never kill!) */
     bool  inf_swat_gear;
 
     /* Tactical HUD Overlay (Solo Offline AI) */
@@ -64,6 +65,8 @@ typedef struct {
     /* One-shot action requests (executed safely on GameThread) */
     volatile int req_heal_limbs;
     volatile int req_weaken_all;
+    volatile int req_surrender_all;
+    volatile int req_incapacitate_all;
     volatile int req_open_doors;
     volatile int req_enable_cheats;
     volatile int req_scan_armory;
