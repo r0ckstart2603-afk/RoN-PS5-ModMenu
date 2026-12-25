@@ -56,7 +56,7 @@ static const char k_index_html[] =
 "function ch(lbl,k,opts){const v=S[k]??0;return `<div class='row'><label>${lbl}</label><select onchange='setVal(\"${k}\",this.value)'>${opts.map((o,i)=>`<option value='${i}' ${i==v?'selected':''}>${o}</option>`).join('')}</select></div>`;}"
 "function ac(lbl,k,bl='RUN'){return `<div class='row'><label>${lbl}</label><button class='btn act' onclick='setVal(\"${k}\",1)'>${bl}</button></div>`;}"
 "function render(){"
-"document.getElementById('telem').innerHTML=`<div class='pill'>HP: <b>${S.live_hp||0}/${S.live_max_hp||100}</b></div><div class='pill'>HOSTILES: <b>${S.live_suspects_alive||0}</b></div><div class='pill'>CIVS: <b>${S.live_civs_alive||0}</b></div><div class='pill'>WEAPON: <b>${S.live_weapon_name||'None'}</b></div>`;"
+"document.getElementById('telem').innerHTML=`<div class='pill'>HUD: <b>${(S.hud_frames||0)>0?'LIVE ('+S.hud_frames+'f)':'WAITING'}</b></div><div class='pill'>HP: <b>${S.live_hp||0}/${S.live_max_hp||100}</b></div><div class='pill'>HOSTILES: <b>${S.live_suspects_alive||0}</b></div><div class='pill'>CIVS: <b>${S.live_civs_alive||0}</b></div><div class='pill'>WEAPON: <b>${S.live_weapon_name||'None'}</b></div>`;"
 "document.getElementById('tabs').innerHTML=TABS.map((t,i)=>`<button class='tab ${i===curTab?'on':''}' onclick='curTab=${i};render()'>${t}</button>`).join('');"
 "let h='';"
 "if(curTab===0){h+=tg('God Mode (Invincible)','god_mode')+tg('Infinite Health & No Bleed','inf_health_no_bleed')+ac('Instant Full Limb Heal','heal_limbs','HEAL')+tg('No Injury / Carry Slowdown','no_injury_slowdown')+sl('Walk Speed','speed_mult',1,3,0.25,'x')+sl('Sprint Boost','sprint_mult',1,3,0.25,'x');}"
@@ -163,13 +163,15 @@ static void handle_api_set(const char *query) {
     else if (strcmp(key, "equip_armory") == 0)   g_mods.req_equip_armory_idx = iv;
 }
 
+extern volatile uint32_t g_draw_frames;
+
 static void handle_api_state(int fd) {
     char buf[4096];
     char wep_esc[96];
     json_escape(g_mods.live_weapon_name, wep_esc, sizeof(wep_esc));
 
     int n = snprintf(buf, sizeof(buf),
-        "{\"god_mode\":%d,\"inf_health_no_bleed\":%d,\"no_injury_slowdown\":%d,"
+        "{\"hud_frames\":%u,\"god_mode\":%d,\"inf_health_no_bleed\":%d,\"no_injury_slowdown\":%d,"
         "\"speed_mult\":%.2f,\"sprint_mult\":%.2f,"
         "\"inf_ammo\":%d,\"no_recoil\":%d,\"no_spread\":%d,"
         "\"fire_rate_mult\":%.2f,\"dmg_mult\":%.1f,\"inf_swat_gear\":%d,"
@@ -185,6 +187,7 @@ static void handle_api_state(int fd) {
         "\"no_dof\":%d,\"no_bloom\":%d,\"screen_pct\":%d,"
         "\"live_hp\":%d,\"live_max_hp\":%d,\"live_suspects_alive\":%d,"
         "\"live_civs_alive\":%d,\"live_weapon_name\":\"%s\",\"armory\":[",
+        (unsigned)g_draw_frames,
         g_mods.god_mode, g_mods.inf_health_no_bleed, g_mods.no_injury_slowdown,
         g_mods.speed_mult, g_mods.sprint_mult,
         g_mods.inf_ammo, g_mods.no_recoil, g_mods.no_spread,

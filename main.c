@@ -131,7 +131,7 @@ static uintptr_t find_eboot_base(void) {
  * GameThread Hook Callback: AHUD::DrawHUD()
  * ============================================================================ */
 
-static volatile uint32_t g_draw_frames = 0;
+volatile uint32_t g_draw_frames = 0;
 
 static void my_draw_hud(void *hud) {
     if (g_orig_draw_hud) {
@@ -146,6 +146,7 @@ static void my_draw_hud(void *hud) {
         int32_t sw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
         int32_t sh = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEY);
         ron_log("[DRAW] First DrawHUD frame rendered! canvas=%p (%dx%d)", canvas, sw, sh);
+        ron_notify("RoN HUD " RON_MENU_VERSION " HOOKED!\nPress L1 + D-PAD DOWN");
     }
     g_draw_frames++;
 
@@ -204,24 +205,33 @@ int main(void) {
     ron_notify("RoN Tactical HUD " RON_MENU_VERSION " READY!\nPress L1 + D-PAD DOWN\nWeb UI: :6165");
 
     /* Persistent monitor loop: keeps HUD hooked seamlessly across map loads */
-    void *pending_hud = NULL;
-    void *last_diag_pc = (void *)1;
+    void *pending_hud   = NULL;
+    void *last_diag_vp  = (void *)1;
+    void *last_diag_w   = (void *)1;
+    void *last_diag_pc  = (void *)1;
     void *last_diag_hud = (void *)1;
-    int   pad_tick    = 0;
+    int   pad_tick      = 0;
 
     while (1) {
         if ((pad_tick++ % 12) == 0 || g_pad_handle <= 0) {
             refresh_pad_handle();
         }
 
+        void *vp    = ue_get_viewport();
         void *world = ue_get_world();
         void *pc    = ue_get_pc();
         void *hud   = ue_get_hud(pc);
 
-        if (pc != last_diag_pc || hud != last_diag_hud) {
+        if (vp != last_diag_vp || world != last_diag_w || pc != last_diag_pc || hud != last_diag_hud) {
+            last_diag_vp  = vp;
+            last_diag_w   = world;
             last_diag_pc  = pc;
             last_diag_hud = hud;
-            ron_log("[SCAN] vp=%p world=%p pc=%p hud=%p", ue_get_viewport(), world, pc, hud);
+            void *gw = g_eboot_base ? *(void **)(g_eboot_base + OFF_GWORLD) : NULL;
+            void *gi_vp  = is_valid_ptr(vp) ? *(void **)((uint8_t *)vp + OFF_VIEWPORT_GAME_INSTANCE) : NULL;
+            void *gi_eng = is_valid_ptr(engine) ? *(void **)((uint8_t *)engine + OFF_GAMEENGINE_GAME_INSTANCE) : NULL;
+            ron_log("[SCAN] vp=%p gi_vp=%p gi_eng=%p gw=%p w=%p pc=%p hud=%p",
+                    vp, gi_vp, gi_eng, gw, world, pc, hud);
         }
 
         if (is_valid_ptr(hud) && hud != ue_current_hooked_hud()) {

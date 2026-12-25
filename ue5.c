@@ -293,7 +293,7 @@ void ue_enable_cheats(void *pc) {
  * Safe Heap VTable Shadow Hook on AHUD (zero .text modification!)
  * ============================================================================ */
 
-#define HUD_VTABLE_SLOTS 320
+#define HUD_VTABLE_SLOTS 512
 
 static void        *g_hooked_hud   = NULL;
 static void       **g_orig_vtable  = NULL;
@@ -308,13 +308,19 @@ bool ue_hook_hud(void *hud, fn_draw_hud_t hook_fn, fn_draw_hud_t *out_orig) {
     if (hud == g_hooked_hud) return true;
 
     void **orig_vt = *(void ***)hud;
-    if (!is_valid_ptr(orig_vt) || orig_vt == g_shadow_vt) return false;
+    if (!is_valid_ptr(orig_vt) || orig_vt == g_shadow_vt) {
+        ron_log("[HOOK-FAIL] hud=%p orig_vt=%p (invalid or already shadow)", hud, (void *)orig_vt);
+        return false;
+    }
 
     const size_t idx = VOFF_HUD_DRAW_HUD / 8;
     if (idx >= HUD_VTABLE_SLOTS) return false;
 
     void *orig_fn = orig_vt[idx];
-    if (!is_valid_code_ptr(orig_fn)) return false;
+    if (!is_valid_code_ptr(orig_fn)) {
+        ron_log("[HOOK-FAIL] hud=%p orig_fn=%p invalid code ptr", hud, orig_fn);
+        return false;
+    }
 
     /* Copy full vtable into heap shadow and swap ONLY DrawHUD slot */
     memcpy(g_shadow_vt, orig_vt, sizeof(g_shadow_vt));
