@@ -7,12 +7,12 @@ extern uintptr_t g_eboot_base;
 
 static inline bool is_valid_ptr(const void *p) {
     uintptr_t v = (uintptr_t)p;
-    return v >= 0x0000000010000000ULL && v <= 0x00007FFFFFFFFFFFULL && ((v & 0x3ULL) == 0);
+    return v >= 0x0000000000400000ULL && v <= 0x00007FFFFFFFFFFFULL && ((v & 0x3ULL) == 0);
 }
 
 static inline bool is_valid_code_ptr(const void *p) {
     uintptr_t v = (uintptr_t)p;
-    return v >= 0x0000000010000000ULL && v <= 0x00007FFFFFFFFFFFULL;
+    return v >= 0x0000000000400000ULL && v <= 0x00007FFFFFFFFFFFULL;
 }
 
 /* Core UE5 accessors (GameThread-safe) */

@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define RON_MENU_VERSION "v1.2"
+#define RON_MENU_VERSION "v1.3"
 
 /* ============================================================================
  * Ready or Not (PPSA18605) v01.001.008 — Verified PS5 Offsets (eboot.bin)
