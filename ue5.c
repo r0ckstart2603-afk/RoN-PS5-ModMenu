@@ -134,7 +134,10 @@ void *ue_get_pc(void) {
 }
 
 void *ue_get_hud(void *pc)        { return rd_ptr(pc, OFF_PC_MY_HUD); }
-void *ue_get_pawn(void *pc)       { return rd_ptr(pc, OFF_PC_ACK_PAWN); }
+void *ue_get_pawn(void *pc)       {
+    void *p = rd_ptr(pc, OFF_PC_PAWN);
+    return p ? p : rd_ptr(pc, OFF_PC_ACK_PAWN);
+}
 void *ue_get_camera_mgr(void *pc) { return rd_ptr(pc, OFF_PC_CAMERA_MGR); }
 void *ue_get_cheat_mgr(void *pc)  { return rd_ptr(pc, OFF_PC_CHEAT_MGR); }
 
@@ -334,6 +337,19 @@ void ue_enable_cheats(void *pc) {
     if (!is_valid_ptr(vt)) return;
     fn_enable_cheats_t fn = (fn_enable_cheats_t)vt[VOFF_PC_ENABLE_CHEATS / 8];
     if (is_valid_code_ptr((void *)fn)) fn(pc);
+}
+
+typedef void (*fn_actor_input_t)(void *actor, void *pc);
+
+void ue_set_pc_input_enabled(void *pc, bool enabled) {
+    if (!is_valid_uobject(pc)) return;
+    void **vt = *(void ***)pc;
+    if (!is_valid_ptr(vt)) return;
+    uint32_t voff = enabled ? VOFF_ACTOR_ENABLE_INPUT : VOFF_ACTOR_DISABLE_INPUT;
+    fn_actor_input_t fn = (fn_actor_input_t)vt[voff / 8];
+    if (is_valid_code_ptr((void *)fn)) {
+        fn(pc, pc);
+    }
 }
 
 /* ============================================================================

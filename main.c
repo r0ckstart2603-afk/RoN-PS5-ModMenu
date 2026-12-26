@@ -169,6 +169,8 @@ static uintptr_t find_eboot_base(void) {
  * 100% Zero-Libc, Zero-ScePad, Zero-I/O on GameThread!
  * ============================================================================ */
 
+static void *g_input_locked_pc = NULL;
+
 static void my_post_render(void *hud) {
     if (g_hook_stage < 1) g_hook_stage = 1;
 
@@ -201,6 +203,27 @@ static void my_post_render(void *hud) {
     if (g_hook_stage < 4) g_hook_stage = 4;
 
     menu_tick_and_draw(hud, canvas, buttons);
+
+    /* Block all in-game controller actions (R1/L1 wheels, D-PAD swaps, X/O) while menu is open */
+    void *pc = ue_get_pc();
+    if (menu_is_open()) {
+        if (is_valid_uobject(pc) && pc != g_input_locked_pc) {
+            if (is_valid_uobject(g_input_locked_pc)) {
+                ue_set_pc_input_enabled(g_input_locked_pc, true);
+            }
+            ue_set_pc_input_enabled(pc, false);
+            g_input_locked_pc = pc;
+        }
+    } else if (g_input_locked_pc) {
+        if (is_valid_uobject(g_input_locked_pc)) {
+            ue_set_pc_input_enabled(g_input_locked_pc, true);
+        }
+        if (is_valid_uobject(pc) && pc != g_input_locked_pc) {
+            ue_set_pc_input_enabled(pc, true);
+        }
+        g_input_locked_pc = NULL;
+    }
+
     if (g_hook_stage < 8) g_hook_stage = 8;
 
     g_draw_frames++;

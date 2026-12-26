@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define RON_MENU_VERSION "v2.0"
+#define RON_MENU_VERSION "v2.1"
 
 /* ============================================================================
  * Ready or Not (PPSA18605) v01.001.008 — Verified PS5 Offsets (eboot.bin)
@@ -39,7 +39,9 @@
 #define OFF_FN_TILE_ITEM_CTOR                0x02B56BB0ULL /* void (void* FCanvasTileItem, const FVector2D* pos, void* FTexture, const FVector2D* size, const FLinearColor*) */
 
 /* Ready or Not Gameplay & Class Functions (relative to eboot.bin base) */
-#define OFF_FN_RON_CHAR_STATIC_CLASS         0x03C60040ULL /* UClass* () — AReadyOrNotCharacter */
+#define OFF_FN_RON_CHAR_STATIC_CLASS         0x03D56C60ULL /* UClass* () — AReadyOrNotCharacter (size 0x1B30, parent of Player + AI) */
+#define OFF_FN_PLAYER_CHAR_STATIC_CLASS      0x03D294D0ULL /* UClass* () — APlayerCharacter (size 0x3090, local player) */
+#define OFF_FN_CYBER_CHAR_STATIC_CLASS       0x03C60040ULL /* UClass* () — ACyberneticCharacter (size 0x2890, AI NPCs) */
 #define OFF_FN_BALLISTICS_SHIELD_STATIC_CLS  0x03BD9880ULL /* UClass* () — ABallisticsShield */
 #define OFF_FN_BASE_MAG_WEAPON_STATIC_CLASS  0x03BEB1D0ULL /* UClass* () — ABaseMagazineWeapon */
 
@@ -62,9 +64,11 @@
 #define OFF_FN_CM_SET_DMG_MULT_WEAPONS       0x043BAFE0ULL /* void (UReadyOrNotCheatManager*, float Mult) */
 #define OFF_FN_CM_SET_DMG_MULT_GRENADES      0x043BB000ULL /* void (UReadyOrNotCheatManager*, float Mult) */
 
-/* VTable Byte Offsets (Verified directly from UGameViewportClient::Draw & AHUD vtable 0x63d0a60) */
+/* VTable Byte Offsets (Verified directly from eboot.elf disassembly) */
 #define VOFF_HUD_POST_RENDER                 0x07A0U /* AHUD::PostRender() -> 0x255D380 (called every frame!) */
 #define VOFF_HUD_DRAW_HUD                    0x07A8U /* AHUD::DrawHUD() -> 0x255FD70 / 0x4124F90 */
+#define VOFF_ACTOR_ENABLE_INPUT              0x0340U /* APlayerController::EnableInput(APlayerController*) -> 0x28C5570 */
+#define VOFF_ACTOR_DISABLE_INPUT             0x0350U /* AReadyOrNotPlayerController::DisableInput(PC*) -> 0x4057FC0 (blocks + FlushPressedKeys!) */
 #define VOFF_PC_SET_CONTROL_ROTATION         0x0770U /* AController::SetControlRotation(const FRotator&) */
 #define VOFF_PC_ENABLE_CHEATS                0x0BA0U /* APlayerController::EnableCheats() */
 #define VOFF_WS_SET_TIME_DILATION            0x0760U /* AWorldSettings::SetTimeDilation(float) */
@@ -74,7 +78,7 @@
 #define VOFF_CHAR_SURRENDER                  0x1200U /* AReadyOrNotCharacter::Surrender() */
 #define VOFF_SCENE_GET_SOCKET_LOC            0x04E8U /* USceneComponent::GetSocketLocation(FName) */
 
-/* Struct Field Offsets (Verified from UE5 FPropertyParams reflection) */
+/* Struct Field Offsets (Verified from UE5 FPropertyParams reflection & disassembly) */
 #define OFF_UOBJECT_FLAGS                    0x0008U /* EObjectFlags (bit 0x60000000 = GC/PendingKill) */
 #define OFF_UOBJECT_NAME                     0x0018U /* FName (8 bytes) */
 
@@ -86,8 +90,9 @@
 #define OFF_GAMEINSTANCE_LOCALPLAYERS        0x0038U /* TArray<ULocalPlayer*> */
 #define OFF_PLAYER_PC                        0x0030U /* APlayerController* */
 
+#define OFF_PC_PAWN                          0x02E0U /* AController::Pawn (APawn*) — verified from K2_GetPawn */
 #define OFF_PC_CONTROL_ROTATION              0x0318U /* FRotator (3 doubles) */
-#define OFF_PC_ACK_PAWN                      0x0348U /* APawn* */
+#define OFF_PC_ACK_PAWN                      0x0348U /* APlayerController::AcknowledgedPawn (APawn*) */
 #define OFF_PC_MY_HUD                        0x0350U /* AHUD* */
 #define OFF_PC_CAMERA_MGR                    0x0358U /* APlayerCameraManager* */
 #define OFF_PC_CHEAT_MGR                     0x0408U /* UCheatManager* */

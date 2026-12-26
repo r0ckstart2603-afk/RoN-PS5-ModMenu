@@ -1,4 +1,5 @@
 #include "mods.h"
+#include "menu.h"
 #include "ue5.h"
 
 mod_state_t g_mods;
@@ -135,7 +136,18 @@ static void apply_cheat_manager_flags(void *pc) {
         if (!need_cm) return;
         cm = ensure_cheat_manager(pc);
     }
-    if (!is_valid_uobject(cm)) return;
+    if (!is_valid_uobject(cm)) {
+        /* Retail Shipping build stubs AddCheats() (ret), so clear CM-only one-shots cleanly */
+        if (g_mods.req_open_doors) {
+            g_mods.req_open_doors = 0;
+            ron_notify_async_str("Open Doors requires CheatManager (stripped in Shipping)");
+        }
+        if (g_mods.req_enable_cheats) {
+            g_mods.req_enable_cheats = 0;
+            ron_notify_async_str("Shipping build: Direct mods active (CheatManager stripped)");
+        }
+        return;
+    }
     uint8_t *p = (uint8_t *)cm;
 
     /* GodMode bit 0x04, InfAmmo bit 0x08 at +0x30 */
@@ -202,6 +214,16 @@ static void *get_ron_char_uclass(void) {
     return cached;
 }
 
+static void *get_player_char_uclass(void) {
+    static void *cached = NULL;
+    if (!cached && g_eboot_base) {
+        fn_static_class_t fn = (fn_static_class_t)(g_eboot_base + OFF_FN_PLAYER_CHAR_STATIC_CLASS);
+        void *c = fn();
+        if (is_valid_ptr(c)) cached = c;
+    }
+    return cached;
+}
+
 static void *get_base_mag_wep_uclass(void) {
     static void *cached = NULL;
     if (!cached && g_eboot_base) {
@@ -219,6 +241,7 @@ static void apply_player_and_weapon_mods(void *pawn) {
         return;
     }
     g_pawn_is_ron = 1;
+    bool is_player_char = ue_is_a(pawn, get_player_char_uclass());
     uint8_t *cp = (uint8_t *)pawn;
 
     /* Health Component (read-only telemetry when mods OFF) */
@@ -256,8 +279,8 @@ static void apply_player_and_weapon_mods(void *pawn) {
         }
     }
 
-    /* Movement Speed & No Injury Slowdown (never write when OFF & clean) */
-    if (g_mods.no_injury_slowdown) {
+    /* Movement Speed & No Injury Slowdown (0x24AC..0x2A30 exist on APlayerCharacter 0x3090!) */
+    if (is_player_char && g_mods.no_injury_slowdown) {
         *(float *)(cp + OFF_RON_CHAR_LEG_INJURY_SLOW) = 0.0f;
         *(float *)(cp + OFF_RON_CHAR_CARRY_SLOW)      = 0.0f;
     }
@@ -266,28 +289,30 @@ static void apply_player_and_weapon_mods(void *pawn) {
         if (is_valid_uobject(move)) {
             if (g_mods.speed_mult > 1.01f) {
                 *(float *)((uint8_t *)move + OFF_MOVE_MAX_WALK_SPEED) = 320.0f * g_mods.speed_mult;
-                *(float *)(cp + OFF_RON_CHAR_WALK_MULT)               = g_mods.speed_mult;
+                if (is_player_char) *(float *)(cp + OFF_RON_CHAR_WALK_MULT) = g_mods.speed_mult;
                 g_speed_dirty = true;
             } else {
                 *(float *)((uint8_t *)move + OFF_MOVE_MAX_WALK_SPEED) = 320.0f;
-                *(float *)(cp + OFF_RON_CHAR_WALK_MULT)               = 1.0f;
+                if (is_player_char) *(float *)(cp + OFF_RON_CHAR_WALK_MULT) = 1.0f;
                 g_speed_dirty = false;
             }
         }
     }
-    if (g_mods.sprint_mult > 1.01f) {
-        *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT)     = g_mods.sprint_mult;
-        *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT_MAX) = g_mods.sprint_mult;
-        g_sprint_dirty = true;
-    } else if (g_sprint_dirty) {
-        *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT)     = 1.0f;
-        *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT_MAX) = 1.0f;
-        g_sprint_dirty = false;
-    }
+    if (is_player_char) {
+        if (g_mods.sprint_mult > 1.01f) {
+            *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT)     = g_mods.sprint_mult;
+            *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT_MAX) = g_mods.sprint_mult;
+            g_sprint_dirty = true;
+        } else if (g_sprint_dirty) {
+            *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT)     = 1.0f;
+            *(float *)(cp + OFF_RON_CHAR_SPEED_SPRINT_MAX) = 1.0f;
+            g_sprint_dirty = false;
+        }
 
-    if (g_mods.no_recoil) {
-        FVector *pr = (FVector *)(cp + OFF_RON_CHAR_PENDING_RECOIL);
-        pr->X = 0.0; pr->Y = 0.0; pr->Z = 0.0;
+        if (g_mods.no_recoil) {
+            FVector *pr = (FVector *)(cp + OFF_RON_CHAR_PENDING_RECOIL);
+            pr->X = 0.0; pr->Y = 0.0; pr->Z = 0.0;
+        }
     }
 
     /* Equipped Weapon (verified ABaseMagazineWeapon via IsA!) */
@@ -390,6 +415,32 @@ static void apply_player_and_weapon_mods(void *pawn) {
     }
 }
 
+static void draw_esp_box(void *hud, float x, float y, float w, float h, float t, FLinearColor col) {
+    if (w <= 1.0f || h <= 1.0f) return;
+    if (t < 1.5f) t = 1.5f;
+    ue_draw_rect(hud, x, y, w, t, col);
+    ue_draw_rect(hud, x, y + h - t, w, t, col);
+    ue_draw_rect(hud, x, y + t, t, h - 2.0f * t, col);
+    ue_draw_rect(hud, x + w - t, y + t, t, h - 2.0f * t, col);
+}
+
+static void draw_fov_reticle(void *hud, float cx, float cy, float radius, FLinearColor col) {
+    if (radius < 10.0f || radius > 800.0f) return;
+    const int dots = 24;
+    const float step = 6.28318530718f / (float)dots;
+    for (int i = 0; i < dots; i++) {
+        float ang = step * (float)i;
+        float px = cx + gt_cosf(ang) * radius - 1.5f;
+        float py = cy + gt_sinf(ang) * radius - 1.5f;
+        ue_draw_rect(hud, px, py, 3.0f, 3.0f, col);
+    }
+    /* Cardinal tactical ticks */
+    ue_draw_rect(hud, cx - 1.0f, cy - radius - 6.0f, 2.0f, 10.0f, col);
+    ue_draw_rect(hud, cx - 1.0f, cy + radius - 4.0f, 2.0f, 10.0f, col);
+    ue_draw_rect(hud, cx - radius - 6.0f, cy - 1.0f, 10.0f, 2.0f, col);
+    ue_draw_rect(hud, cx + radius - 4.0f, cy - 1.0f, 10.0f, 2.0f, col);
+}
+
 static void apply_engine_gfx_actions(void *world, void *pc) {
     if (g_mods.req_apply_time) {
         g_mods.req_apply_time = 0;
@@ -397,18 +448,25 @@ static void apply_engine_gfx_actions(void *world, void *pc) {
     }
     if (g_mods.req_apply_fov) {
         g_mods.req_apply_fov = 0;
-        ue_set_fov(g_mods.fov);
+        float fov = g_mods.fov;
+        if (!(fov >= 60.0f && fov <= 130.0f)) fov = 90.0f;
+        ue_set_fov(fov);
         void *cam = ue_get_camera_mgr(pc);
         if (is_valid_uobject(cam)) {
-            *(float *)((uint8_t *)cam + OFF_CAM_DEFAULT_FOV) = g_mods.fov;
+            *(float *)((uint8_t *)cam + OFF_CAM_DEFAULT_FOV) = fov;
         }
     }
     if (g_mods.req_apply_gfx) {
         g_mods.req_apply_gfx = 0;
         static const int fps_vals[5] = { 60, 40, 60, 120, 0 };
+        int fidx = g_mods.fps_cap_idx;
+        if (fidx < 0 || fidx >= 5) fidx = 0;
+        int spct = g_mods.screen_pct;
+        if (spct < 50) spct = 50;
+        if (spct > 100) spct = 100;
         char cmd[64];
         char *p = gt_append_str(cmd, cmd + sizeof(cmd) - 1, "t.MaxFPS ");
-        gt_append_int(p, cmd + sizeof(cmd) - 1, fps_vals[g_mods.fps_cap_idx % 5]);
+        gt_append_int(p, cmd + sizeof(cmd) - 1, fps_vals[fidx]);
         ue_exec_console_cmd(world, pc, cmd);
         ue_exec_console_cmd(world, pc, g_mods.vsync_off ? "r.VSync 0" : "r.VSync 1");
         ue_exec_console_cmd(world, pc, g_mods.no_motion_blur ? "r.MotionBlurQuality 0" : "r.MotionBlurQuality 3");
@@ -416,7 +474,7 @@ static void apply_engine_gfx_actions(void *world, void *pc) {
         ue_exec_console_cmd(world, pc, g_mods.no_bloom ? "r.BloomQuality 0" : "r.BloomQuality 5");
         ue_exec_console_cmd(world, pc, g_mods.no_lens_flare ? "r.LensFlareQuality 0" : "r.LensFlareQuality 2");
         p = gt_append_str(cmd, cmd + sizeof(cmd) - 1, "r.ScreenPercentage ");
-        gt_append_int(p, cmd + sizeof(cmd) - 1, g_mods.screen_pct);
+        gt_append_int(p, cmd + sizeof(cmd) - 1, spct);
         ue_exec_console_cmd(world, pc, cmd);
     }
 }
@@ -502,14 +560,13 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     float cy = (float)sh * 0.5f;
 
     if (g_mods.assist_enabled && g_mods.assist_fov_circle) {
-        FLinearColor fcol = { 0.10f, 0.90f, 1.0f, 0.45f };
-        ue_draw_circle(canvas, cx, cy, g_mods.assist_fov_px, 36, 1.5f, fcol);
+        FLinearColor fcol = { 0.10f, 0.90f, 1.0f, 0.55f };
+        draw_fov_reticle(hud, cx, cy, g_mods.assist_fov_px, fcol);
     }
 
     FVector my_loc = {0, 0, 0};
     if (!ue_get_actor_loc(pawn, &my_loc)) return;
 
-    fn_static_class_t get_char_cls = (fn_static_class_t)(g_eboot_base + OFF_FN_RON_CHAR_STATIC_CLASS);
     fn_get_all_actors_t get_all    = (fn_get_all_actors_t)(g_eboot_base + OFF_FN_GS_GET_ALL_ACTORS_OF_CLASS);
     fn_char_bool_t is_suspect      = (fn_char_bool_t)(g_eboot_base + OFF_FN_RON_CHAR_IS_SUSPECT);
     fn_char_bool_t is_civilian     = (fn_char_bool_t)(g_eboot_base + OFF_FN_RON_CHAR_IS_CIVILIAN);
@@ -518,7 +575,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     fn_char_void_t fn_incapacitate = (fn_char_void_t)(g_eboot_base + OFF_FN_RON_CHAR_INCAPACITATE);
     fn_fmem_free_t ffree           = (fn_fmem_free_t)(g_eboot_base + OFF_FN_FMEMORY_FREE);
 
-    void *char_cls = get_char_cls();
+    void *char_cls = get_ron_char_uclass();
     if (!is_valid_ptr(char_cls)) return;
 
     TArray actors = { NULL, 0, 0 };
@@ -530,6 +587,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
 
     int suspects_alive = 0, civs_alive = 0;
     int surrendered_cnt = 0, incapped_cnt = 0;
+    int esp_drawn = 0;
     void   *best_target   = NULL;
     float   best_dist_2d  = g_mods.assist_fov_px;
     FVector best_aim_pos  = {0, 0, 0};
@@ -538,7 +596,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     void **list = (void **)actors.Data;
     for (int i = 0; i < actors.Num; i++) {
         void *ch = list[i];
-        if (!is_valid_uobject(ch) || ch == pawn) continue;
+        if (!ue_is_a(ch, char_cls) || ch == pawn) continue;
 
         bool dead    = is_dead(ch) != 0;
         bool suspect = is_suspect(ch) != 0;
@@ -638,7 +696,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         double dy = loc.Y - my_loc.Y;
         double dz = loc.Z - my_loc.Z;
         double dist_m = gt_sqrt(dx*dx + dy*dy + dz*dz) / 100.0;
-        if (dist_m < 0.5 || dist_m > 250.0) continue;
+        if (!(dist_m >= 0.5 && dist_m <= 250.0)) continue;
 
         FVector head_w = { loc.X, loc.Y, loc.Z + 74.0 };
         FVector chest_w = { loc.X, loc.Y, loc.Z + 38.0 };
@@ -647,6 +705,10 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         FVector2D head_s, feet_s;
         if (!ue_project_to_screen(pc, &head_w, &head_s)) continue;
         if (!ue_project_to_screen(pc, &feet_w, &feet_s)) continue;
+        if (!(head_s.X >= -200.0 && head_s.X <= (double)sw + 200.0 &&
+              head_s.Y >= -200.0 && head_s.Y <= (double)sh + 200.0 &&
+              feet_s.X >= -200.0 && feet_s.X <= (double)sw + 200.0 &&
+              feet_s.Y >= -200.0 && feet_s.Y <= (double)sh + 200.0)) continue;
 
         /* Solo AI target assist candidate check */
         if (g_mods.assist_enabled && suspect && !dead && !arrested && !incapped) {
@@ -668,14 +730,14 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         }
 
         /* Tactical Overlay filter */
-        if (!g_mods.hud_overlay) continue;
+        if (!g_mods.hud_overlay || esp_drawn >= 32) continue;
         if (g_mods.hide_downed && (dead || arrested || incapped)) continue;
         if (suspect && !g_mods.show_suspects) continue;
         if (civ && !g_mods.show_civilians)    continue;
         if (!suspect && !civ && !g_mods.show_swat) continue;
 
         float box_h = (float)(feet_s.Y - head_s.Y);
-        if (box_h < 10.0f || box_h > (float)sh * 1.2f) continue;
+        if (!(box_h >= 10.0f && box_h <= (float)sh * 1.1f)) continue;
         float box_w = box_h * 0.48f;
         float bx = (float)head_s.X - box_w * 0.5f;
         float by = (float)head_s.Y;
@@ -704,7 +766,7 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         }
 
         if (g_mods.show_boxes) {
-            ue_draw_box(canvas, bx, by, box_w, box_h, 2.0f, col);
+            draw_esp_box(hud, bx, by, box_w, box_h, 2.0f, col);
         }
         if (g_mods.show_health_bars && !dead) {
             float hp_val = get_hp(ch);
@@ -717,8 +779,12 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
             ue_draw_rect(hud, bx - 5.0f, by + box_h * (1.0f - pct), 2.0f, box_h * pct, fg);
         }
         if (g_mods.show_snaplines && suspect && !dead && !arrested && !incapped) {
-            FLinearColor lcol = { col.R, col.G, col.B, 0.50f };
-            ue_draw_line(canvas, cx, (float)sh - 20.0f, (float)feet_s.X, (float)feet_s.Y, 1.2f, lcol);
+            float sx2 = (float)feet_s.X;
+            float sy2 = (float)feet_s.Y;
+            if (sx2 >= 0.0f && sx2 <= (float)sw && sy2 >= 0.0f && sy2 <= (float)sh) {
+                FLinearColor lcol = { col.R, col.G, col.B, 0.50f };
+                ue_draw_line(canvas, cx, (float)sh - 20.0f, sx2, sy2, 1.2f, lcol);
+            }
         }
         if (g_mods.show_names_dist) {
             char lbl[48];
@@ -726,8 +792,9 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
             p = gt_append_str(p, lbl + sizeof(lbl) - 1, " ");
             p = gt_append_int(p, lbl + sizeof(lbl) - 1, (int)(dist_m + 0.5));
             gt_append_str(p, lbl + sizeof(lbl) - 1, "m");
-            ue_draw_text_shadow(hud, lbl, bx, by - 16.0f, 0.85f, col);
+            ue_draw_text(hud, lbl, bx, by - 16.0f, 0.85f, col);
         }
+        esp_drawn++;
     }
 
     if (do_freeze_pass) {
@@ -745,14 +812,15 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     g_mods.live_suspects_alive = suspects_alive;
     g_mods.live_civs_alive     = civs_alive;
 
-    /* Apply Smooth Solo AI Target Assist if trigger active */
+    /* Apply Smooth Solo AI Target Assist if trigger active (suppressed while menu is open!) */
     if (best_target) {
         FLinearColor lock_c = { 1.0f, 0.25f, 0.30f, 0.95f };
-        ue_draw_box(canvas, (float)best_scr.X - 6.0f, (float)best_scr.Y - 6.0f, 12.0f, 12.0f, 1.8f, lock_c);
+        draw_esp_box(hud, (float)best_scr.X - 6.0f, (float)best_scr.Y - 6.0f, 12.0f, 12.0f, 1.8f, lock_c);
 
-        bool active = (g_mods.assist_mode == 2) ||
+        bool active = !menu_is_open() && (
+                      (g_mods.assist_mode == 2) ||
                       (g_mods.assist_mode == 0 && ((pad_buttons & 0x0100U) || l2_analog > 60)) ||
-                      (g_mods.assist_mode == 1 && (pad_buttons & 0x0800U));
+                      (g_mods.assist_mode == 1 && (pad_buttons & 0x0800U)));
         if (active) {
             FVector eye = { my_loc.X, my_loc.Y, my_loc.Z + 64.0 };
             double dx = best_aim_pos.X - eye.X;

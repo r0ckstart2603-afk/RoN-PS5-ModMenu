@@ -467,11 +467,11 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     const FLinearColor col_amber   = { 1.00f, 0.72f, 0.18f, 1.00f };
     const FLinearColor col_red     = { 1.00f, 0.28f, 0.32f, 1.00f };
 
-    /* Compact collapsed pill when closed (positioned below top-left FPS overlay) */
+    /* Compact collapsed pill when closed (inside TV safe-zone, below top-left FPS overlay) */
     if (!g_menu_open) {
         if (!g_show_pill) return;
-        float px = 28.0f * S, py = 92.0f * S;
-        float pw = 318.0f * S, ph = 32.0f * S;
+        float px = 76.0f * S, py = 110.0f * S;
+        float pw = 324.0f * S, ph = 32.0f * S;
         int active = count_active_mods();
 
         ue_draw_rect(hud, px, py, pw, ph, col_bg);
@@ -494,7 +494,7 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
 
     g_menu_stage = 10;
 
-    /* Main Tactical Panel Geometry (positioned cleanly below top-left FPS overlay) */
+    /* Main Tactical Panel Geometry (inside TV safe-zone, cleanly below top-left FPS overlay) */
     const int max_vis = 9;
     float panel_w = 576.0f * S;
     float row_h   = 40.0f * S;
@@ -506,8 +506,8 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     float foot_h  = 30.0f * S;
     float panel_h = head_h + telem_h + tab_h + list_h + desc_h + foot_h;
 
-    float x = 44.0f * S;
-    float y = 108.0f * S;
+    float x = 76.0f * S;
+    float y = 118.0f * S;
 
     int active_cnt = count_active_mods();
     float bw = 104.0f * S, bh = 24.0f * S;

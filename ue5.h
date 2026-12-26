@@ -210,6 +210,7 @@ void  ue_set_fov(float fov);
 void  ue_exec_console_cmd(void *world, void *pc, const char *cmd);
 void  ue_get_object_name(void *uobj, char *out_buf, size_t out_sz);
 void  ue_enable_cheats(void *pc);
+void  ue_set_pc_input_enabled(void *pc, bool enabled);
 
 /* AHUD VTable Shadow Hook on AHUD::PostRender (+0x07A0, zero .text modification!) */
 typedef void (*fn_post_render_t)(void *hud);
