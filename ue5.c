@@ -1,5 +1,4 @@
 #include "ue5.h"
-#include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -51,13 +50,33 @@ void ron_notify(const char *fmt, ...) {
     ron_log("[NOTIFY] %s", req.message);
 }
 
-void ron_notify_async(const char *fmt, ...) {
+/* Lock-free, zero-libc async notify queue callable safely from UE5 GameThread */
+void ron_notify_async_str(const char *msg) {
+    if (!msg || g_async_pending) return;
+    char *p = g_async_msg;
+    char *end = g_async_msg + sizeof(g_async_msg) - 1;
+    gt_append_str(p, end, msg);
+    __sync_synchronize();
+    g_async_pending = 1;
+}
+
+void ron_notify_async_int(const char *prefix, int val, const char *suffix) {
     if (g_async_pending) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(g_async_msg, sizeof(g_async_msg) - 1, fmt, ap);
-    va_end(ap);
-    g_async_msg[sizeof(g_async_msg) - 1] = '\0';
+    char *p = g_async_msg;
+    char *end = g_async_msg + sizeof(g_async_msg) - 1;
+    p = gt_append_str(p, end, prefix);
+    p = gt_append_int(p, end, val);
+    gt_append_str(p, end, suffix);
+    __sync_synchronize();
+    g_async_pending = 1;
+}
+
+void ron_notify_async_pair(const char *prefix, const char *val) {
+    if (g_async_pending) return;
+    char *p = g_async_msg;
+    char *end = g_async_msg + sizeof(g_async_msg) - 1;
+    p = gt_append_str(p, end, prefix);
+    gt_append_str(p, end, val);
     __sync_synchronize();
     g_async_pending = 1;
 }
@@ -120,7 +139,7 @@ void *ue_get_camera_mgr(void *pc) { return rd_ptr(pc, OFF_PC_CAMERA_MGR); }
 void *ue_get_cheat_mgr(void *pc)  { return rd_ptr(pc, OFF_PC_CHEAT_MGR); }
 
 /* ============================================================================
- * Native UE5 AHUD & UCanvas Rendering
+ * Native UE5 AHUD & UCanvas Rendering (100% zero-libc on GameThread!)
  * ============================================================================ */
 
 typedef void (*fn_tile_ctor_t)(void *tile, const FVector2D *pos, void *tex, const FVector2D *size, const FLinearColor *col);
@@ -128,18 +147,18 @@ typedef void (*fn_canvas_draw_item_t)(void *canvas, void *item);
 typedef void (*fn_canvas_k2_box_t)(void *canvas, FVector2D pos, FVector2D size, float thick, FLinearColor col);
 typedef void (*fn_canvas_k2_line_t)(void *canvas, FVector2D a, FVector2D b, float thick, FLinearColor col);
 typedef void (*fn_hud_draw_text_t)(void *hud, const FString *text, FLinearColor col, float x, float y, void *font, float scale, uint8_t bScalePos);
-typedef uint8_t (*fn_hud_canvas_valid_t)(void *hud);
 
 void ue_draw_rect(void *hud, float x, float y, float w, float h, FLinearColor col) {
     if (!is_valid_ptr(hud) || !g_eboot_base) return;
+    if (w <= 0.0f || h <= 0.0f) return;
     void *canvas = rd_ptr(hud, OFF_HUD_CANVAS);
     if (!canvas) return;
+    if (!rd_ptr(canvas, OFF_CANVAS_FCANVAS)) return;
     void *white_tex = rd_ptr((const void *)g_eboot_base, (uint32_t)OFF_GWHITE_TEXTURE);
     if (!white_tex) return;
 
-    /* FCanvasTileItem is <= 0xD0 bytes; execDrawRect allocates 0xE0 and sets BlendMode=2 at +0x1C */
     uint8_t tile[0x100];
-    memset(tile, 0, sizeof(tile));
+    gt_zero(tile, sizeof(tile));
     FVector2D pos  = { (double)x, (double)y };
     FVector2D size = { (double)w, (double)h };
 
@@ -153,6 +172,8 @@ void ue_draw_rect(void *hud, float x, float y, float w, float h, FLinearColor co
 
 void ue_draw_box(void *canvas, float x, float y, float w, float h, float thick, FLinearColor col) {
     if (!is_valid_ptr(canvas) || !g_eboot_base) return;
+    if (w <= 0.0f || h <= 0.0f) return;
+    if (!rd_ptr(canvas, OFF_CANVAS_FCANVAS)) return;
     fn_canvas_k2_box_t fn = (fn_canvas_k2_box_t)(g_eboot_base + OFF_FN_CANVAS_K2_DRAW_BOX);
     FVector2D pos  = { (double)x, (double)y };
     FVector2D size = { (double)w, (double)h };
@@ -161,6 +182,7 @@ void ue_draw_box(void *canvas, float x, float y, float w, float h, float thick, 
 
 void ue_draw_line(void *canvas, float x1, float y1, float x2, float y2, float thick, FLinearColor col) {
     if (!is_valid_ptr(canvas) || !g_eboot_base) return;
+    if (!rd_ptr(canvas, OFF_CANVAS_FCANVAS)) return;
     fn_canvas_k2_line_t fn = (fn_canvas_k2_line_t)(g_eboot_base + OFF_FN_CANVAS_K2_DRAW_LINE);
     FVector2D a = { (double)x1, (double)y1 };
     FVector2D b = { (double)x2, (double)y2 };
@@ -174,8 +196,8 @@ void ue_draw_circle(void *canvas, float cx, float cy, float radius, int segs, fl
     float py = cy;
     for (int i = 1; i <= segs; i++) {
         float ang = step * (float)i;
-        float nx = cx + cosf(ang) * radius;
-        float ny = cy + sinf(ang) * radius;
+        float nx = cx + gt_cosf(ang) * radius;
+        float ny = cy + gt_sinf(ang) * radius;
         ue_draw_line(canvas, px, py, nx, ny, thick, col);
         px = nx;
         py = ny;
@@ -183,7 +205,10 @@ void ue_draw_circle(void *canvas, float cx, float cy, float radius, int segs, fl
 }
 
 void ue_draw_text(void *hud, const char *ascii, float x, float y, float scale, FLinearColor col) {
-    if (!is_valid_ptr(hud) || !ascii || !g_eboot_base) return;
+    if (!is_valid_ptr(hud) || !ascii || !ascii[0] || !g_eboot_base) return;
+    void *canvas = rd_ptr(hud, OFF_HUD_CANVAS);
+    if (!canvas || !rd_ptr(canvas, OFF_CANVAS_FCANVAS)) return;
+
     uint16_t wbuf[192];
     int n = 0;
     while (ascii[n] && n < 190) {
@@ -280,7 +305,7 @@ void ue_exec_console_cmd(void *world, void *pc, const char *cmd) {
 void ue_get_object_name(void *uobj, char *out_buf, size_t out_sz) {
     if (!out_buf || out_sz == 0) return;
     out_buf[0] = '\0';
-    if (!is_valid_ptr(uobj) || !g_eboot_base) return;
+    if (!is_valid_uobject(uobj) || !g_eboot_base) return;
 
     const FName *fn_ptr = (const FName *)((const uint8_t *)uobj + OFF_UOBJECT_NAME);
     FString fs = { NULL, 0, 0 };
@@ -312,7 +337,7 @@ void ue_enable_cheats(void *pc) {
 }
 
 /* ============================================================================
- * Safe Heap VTable Shadow Hook on AHUD (zero .text modification!)
+ * Safe Heap VTable Shadow Hook on AHUD::PostRender (+0x07A0, zero .text mods!)
  * Preserves 4 negative prefix slots (offset-to-top / RTTI) before vtable[0].
  * ============================================================================ */
 
@@ -321,13 +346,13 @@ void ue_enable_cheats(void *pc) {
 
 static void        *g_hooked_hud   = NULL;
 static void       **g_orig_vtable  = NULL;
-static void        *g_shadow_vt_raw[HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS];
+static void        *g_shadow_vt_raw[HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS] __attribute__((aligned(64)));
 
 void *ue_current_hooked_hud(void) {
     return g_hooked_hud;
 }
 
-bool ue_hook_hud(void *hud, fn_draw_hud_t hook_fn, fn_draw_hud_t *out_orig) {
+bool ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig) {
     if (!is_valid_ptr(hud) || !hook_fn) return false;
     if (hud == g_hooked_hud) return true;
 
@@ -338,26 +363,37 @@ bool ue_hook_hud(void *hud, fn_draw_hud_t hook_fn, fn_draw_hud_t *out_orig) {
         return false;
     }
 
-    const size_t idx = VOFF_HUD_DRAW_HUD / 8;
+    const size_t idx = VOFF_HUD_POST_RENDER / 8;
     if (idx >= HUD_VTABLE_SLOTS) return false;
 
     void *orig_fn = orig_vt[idx];
+    void *orig_draw = orig_vt[VOFF_HUD_DRAW_HUD / 8];
     if (!is_valid_code_ptr(orig_fn)) {
         ron_log("[HOOK-FAIL] hud=%p orig_fn=%p invalid code ptr", hud, orig_fn);
         return false;
     }
 
-    /* Copy prefix [-4..-1] + vtable [0..319] into shadow and swap ONLY DrawHUD slot */
-    memcpy(g_shadow_vt_raw, orig_vt - HUD_VTABLE_PREFIX, sizeof(g_shadow_vt_raw));
+    /* Explicitly copy prefix [-4..-1] + vtable [0..319] into 64-byte aligned shadow table */
+    void *const *src = orig_vt - HUD_VTABLE_PREFIX;
+    for (size_t i = 0; i < HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS; i++) {
+        g_shadow_vt_raw[i] = src[i];
+    }
     shadow_vt[idx] = (void *)hook_fn;
 
     g_orig_vtable = orig_vt;
     g_hooked_hud  = hud;
-    if (out_orig) *out_orig = (fn_draw_hud_t)orig_fn;
+    if (out_orig) *out_orig = (fn_post_render_t)orig_fn;
+
+    ron_log("[HOOK] Installing shadow_vt=%p on HUD=%p (orig PostRender=%p off=0x%llx, orig DrawHUD=%p off=0x%llx, hook=%p)",
+            (void *)shadow_vt, hud, orig_fn,
+            (unsigned long long)((uintptr_t)orig_fn - g_eboot_base),
+            orig_draw,
+            (unsigned long long)((uintptr_t)orig_draw - g_eboot_base),
+            (void *)hook_fn);
 
     __sync_synchronize();
     *(void ***)hud = shadow_vt;
-    ron_log("[HOOK] AHUD %p hooked via shadow vtable (orig DrawHUD=%p)", hud, orig_fn);
+    __sync_synchronize();
     return true;
 }
 

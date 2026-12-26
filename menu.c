@@ -1,12 +1,9 @@
 #include "menu.h"
 #include "mods.h"
 #include "ue5.h"
-#include <math.h>
-#include <stdio.h>
-#include <string.h>
 
 /* ============================================================================
- * RoN Tactical Visual HUD Menu (Native UE5 Canvas Renderer)
+ * RoN Tactical Visual HUD Menu (Native UE5 Canvas Renderer — 100% Zero-Libc)
  * Controls:
  *   L1 + D-PAD DOWN  : Open / Close Menu
  *   L1 / R1          : Switch Category Tabs (when open)
@@ -45,11 +42,12 @@ typedef struct {
     void       *ptr;
     float       fmin, fmax, fstep;
     int         imin, imax, istep;
-    const char *fmt;
+    int         decimals;
+    const char *suffix;
     const char *const *choices;
     int         choice_count;
     int         action_id;
-    int         on_change_flag; /* 1=gfx, 2=time, 3=fov */
+    int         on_change_flag; /* 1=gfx, 2=time, 3=fov, 4=dmg */
 } menu_item_t;
 
 enum {
@@ -63,8 +61,8 @@ enum {
     ACT_EQUIP_ARMORY_BASE = 100
 };
 
-static const char *const k_dmg_labels[] = { "1x", "2x", "5x", "10x", "50x", "100x" };
-static const float       k_dmg_values[] = { 1.0f, 2.0f, 5.0f, 10.0f, 50.0f, 100.0f };
+static const char *const k_dmg_labels[]   = { "1x", "2x", "5x", "10x", "50x", "100x" };
+static const float       k_dmg_values[]   = { 1.0f, 2.0f, 5.0f, 10.0f, 50.0f, 100.0f };
 static const char *const k_assist_modes[] = { "HOLD L2", "HOLD R1", "ALWAYS" };
 static const char *const k_assist_bones[] = { "HEAD", "CHEST" };
 static const char *const k_fps_labels[]   = { "STOCK", "40 FPS", "60 FPS", "120 FPS", "UNCAPPED" };
@@ -78,7 +76,8 @@ static int      g_dmg_idx      = 0;
 static uint32_t g_prev_buttons = 0;
 static uint32_t g_hold_frames  = 0;
 static uint32_t g_frame_tick   = 0;
-static int      g_combo_lock   = 0; /* frames to suppress L1 tab switch after L1+DOWN */
+static int      g_combo_lock   = 0;
+static menu_item_t g_items[MAX_ARMORY_WEAPONS + 4];
 
 void menu_init(void) {
     g_menu_open    = false;
@@ -89,8 +88,8 @@ void menu_init(void) {
     g_hold_frames  = 0;
     g_frame_tick   = 0;
     g_combo_lock   = 0;
-    memset(g_sel, 0, sizeof(g_sel));
-    memset(g_scroll, 0, sizeof(g_scroll));
+    gt_zero(g_sel, sizeof(g_sel));
+    gt_zero(g_scroll, sizeof(g_scroll));
 }
 
 bool menu_is_open(void) {
@@ -105,7 +104,7 @@ static void sync_dmg_idx_from_state(void) {
     int best = 0;
     float best_d = 9999.0f;
     for (int i = 0; i < 6; i++) {
-        float d = fabsf(g_mods.dmg_mult - k_dmg_values[i]);
+        float d = gt_fabsf(g_mods.dmg_mult - k_dmg_values[i]);
         if (d < best_d) { best_d = d; best = i; }
     }
     g_dmg_idx = best;
@@ -115,27 +114,27 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
     int n = 0;
     #define ADD_TOGGLE(lbl, dsc, field, chg) do { \
         if (n < max_items) { \
-            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_TOGGLE, &(field), 0,0,0, 0,0,0, NULL, NULL, 0, 0, (chg) }; \
+            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_TOGGLE, &(field), 0,0,0, 0,0,0, 0, "", NULL, 0, 0, (chg) }; \
         } \
     } while (0)
-    #define ADD_FLOAT(lbl, dsc, field, mn, mx, st, f, chg) do { \
+    #define ADD_FLOAT(lbl, dsc, field, mn, mx, st, dec, sfx, chg) do { \
         if (n < max_items) { \
-            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_FLOAT, &(field), (mn),(mx),(st), 0,0,0, (f), NULL, 0, 0, (chg) }; \
+            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_FLOAT, &(field), (mn),(mx),(st), 0,0,0, (dec), (sfx), NULL, 0, 0, (chg) }; \
         } \
     } while (0)
-    #define ADD_INT(lbl, dsc, field, mn, mx, st, f, chg) do { \
+    #define ADD_INT(lbl, dsc, field, mn, mx, st, sfx, chg) do { \
         if (n < max_items) { \
-            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_INT, &(field), 0,0,0, (mn),(mx),(st), (f), NULL, 0, 0, (chg) }; \
+            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_INT, &(field), 0,0,0, (mn),(mx),(st), 0, (sfx), NULL, 0, 0, (chg) }; \
         } \
     } while (0)
     #define ADD_CHOICE(lbl, dsc, field, arr, cnt, chg) do { \
         if (n < max_items) { \
-            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_CHOICE, &(field), 0,0,0, 0,(cnt)-1,1, NULL, (arr), (cnt), 0, (chg) }; \
+            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_CHOICE, &(field), 0,0,0, 0,(cnt)-1,1, 0, "", (arr), (cnt), 0, (chg) }; \
         } \
     } while (0)
     #define ADD_ACTION(lbl, dsc, aid) do { \
         if (n < max_items) { \
-            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_ACTION, NULL, 0,0,0, 0,0,0, NULL, NULL, 0, (aid), 0 }; \
+            out[n++] = (menu_item_t){ (lbl), (dsc), ITEM_ACTION, NULL, 0,0,0, 0,0,0, 0, "", NULL, 0, (aid), 0 }; \
         } \
     } while (0)
 
@@ -145,8 +144,8 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_TOGGLE("Infinite Health & No Bleed", "Locks HP to max, clears bleed & heals limbs", g_mods.inf_health_no_bleed, 0);
         ADD_ACTION("Instant Full Limb Heal", "Immediately restores all limb health to 100%", ACT_HEAL_LIMBS);
         ADD_TOGGLE("No Injury / Carry Slowdown", "Removes leg injury & body-carry move penalty", g_mods.no_injury_slowdown, 0);
-        ADD_FLOAT ("Walk Speed Multiplier", "Scales tactical walk speed (1.0x - 3.0x)", g_mods.speed_mult, 1.0f, 3.0f, 0.25f, "%.2fx", 0);
-        ADD_FLOAT ("Sprint / Low-Ready Boost", "Scales low-ready sprint speed (1.0x - 3.0x)", g_mods.sprint_mult, 1.0f, 3.0f, 0.25f, "%.2fx", 0);
+        ADD_FLOAT ("Walk Speed Multiplier", "Scales tactical walk speed (1.0x - 3.0x)", g_mods.speed_mult, 1.0f, 3.0f, 0.25f, 2, "x", 0);
+        ADD_FLOAT ("Sprint / Low-Ready Boost", "Scales low-ready sprint speed (1.0x - 3.0x)", g_mods.sprint_mult, 1.0f, 3.0f, 0.25f, 2, "x", 0);
         break;
 
     case TAB_WEAPONS:
@@ -155,7 +154,7 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_TOGGLE("Shoot-to-Incapacitate (No Kill)", "Any bullet drops targets alive for zip-tie arrest", g_mods.non_lethal_bullets, 0);
         ADD_TOGGLE("No Recoil", "Zeroes weapon recoil & live camera kick", g_mods.no_recoil, 0);
         ADD_TOGGLE("No Spread (Laser Accurate)", "Zeroes hipfire, ADS & movement bullet spread", g_mods.no_spread, 0);
-        ADD_FLOAT ("Rapid Fire Multiplier", "Increases weapon fire rate (1.0x - 4.0x)", g_mods.fire_rate_mult, 1.0f, 4.0f, 0.25f, "%.2fx", 0);
+        ADD_FLOAT ("Rapid Fire Multiplier", "Increases weapon fire rate (1.0x - 4.0x)", g_mods.fire_rate_mult, 1.0f, 4.0f, 0.25f, 2, "x", 0);
         ADD_CHOICE("Weapon Damage Multiplier", "One-hit kill / boosted bullet damage", g_dmg_idx, k_dmg_labels, 6, 4);
         ADD_TOGGLE("Infinite SWAT Tactical Gear", "Unlimited flashbangs, stingers, C2 & wedges", g_mods.inf_swat_gear, 0);
         break;
@@ -179,26 +178,26 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_CHOICE("Activation Trigger", "Choose when target assist engages", g_mods.assist_mode, k_assist_modes, 3, 0);
         ADD_CHOICE("Target Bone", "Aim point: Head or Center Mass (Chest)", g_mods.assist_bone, k_assist_bones, 2, 0);
         ADD_TOGGLE("Draw FOV Circle", "Show aiming reticle FOV ring on screen", g_mods.assist_fov_circle, 0);
-        ADD_FLOAT ("FOV Radius", "Screen-space lock radius in pixels", g_mods.assist_fov_px, 60.0f, 400.0f, 20.0f, "%.0f px", 0);
-        ADD_FLOAT ("Aim Smoothness", "1.0 = Instant Snap | 12.0 = Ultra Smooth", g_mods.assist_smooth, 1.0f, 12.0f, 0.5f, "%.1f", 0);
+        ADD_FLOAT ("FOV Radius", "Screen-space lock radius in pixels", g_mods.assist_fov_px, 60.0f, 400.0f, 20.0f, 0, " px", 0);
+        ADD_FLOAT ("Aim Smoothness", "1.0 = Instant Snap | 12.0 = Ultra Smooth", g_mods.assist_smooth, 1.0f, 12.0f, 0.5f, 1, "", 0);
         ADD_TOGGLE("Ignore Surrendered Suspects", "Avoid locking onto surrendering hostiles", g_mods.assist_ignore_surrendered, 0);
         break;
 
     case TAB_ARMORY:
-        ADD_ACTION("Scan Level Weapons", "Find every weapon actor loaded in this map", ACT_SCAN_ARMORY);
+        ADD_ACTION("Scan Level Weapons", "Find every firearm loaded in this map", ACT_SCAN_ARMORY);
         for (int i = 0; i < g_mods.armory_count && n < max_items; i++) {
             out[n++] = (menu_item_t){
                 g_mods.armory[i].name,
                 "Press X to add to inventory & equip in hands",
-                ITEM_ACTION, NULL, 0,0,0, 0,0,0, NULL, NULL, 0,
+                ITEM_ACTION, NULL, 0,0,0, 0,0,0, 0, "", NULL, 0,
                 ACT_EQUIP_ARMORY_BASE + i, 0
             };
         }
         break;
 
     case TAB_WORLD:
-        ADD_FLOAT ("Slow-Mo / Time Dilation", "0.25x Bullet Time | 1.0x Stock | 2.0x Fast", g_mods.time_dilation, 0.15f, 2.0f, 0.10f, "%.2fx", 2);
-        ADD_FLOAT ("Field of View (FOV)", "Live camera FOV (60 - 130 deg)", g_mods.fov, 60.0f, 130.0f, 5.0f, "%.0f deg", 3);
+        ADD_FLOAT ("Slow-Mo / Time Dilation", "0.25x Bullet Time | 1.0x Stock | 2.0x Fast", g_mods.time_dilation, 0.15f, 2.0f, 0.10f, 2, "x", 2);
+        ADD_FLOAT ("Field of View (FOV)", "Live camera FOV (60 - 130 deg)", g_mods.fov, 60.0f, 130.0f, 5.0f, 0, " deg", 3);
         ADD_TOGGLE("Freeze AI Movement", "Freezes suspects & civilians in place", g_mods.freeze_ai, 0);
         ADD_TOGGLE("Invisible to AI (Blind AI)", "Hostiles ignore & will not target you", g_mods.ai_blind, 0);
         ADD_ACTION("Force Surrender All Suspects", "Makes every suspect drop guns & kneel to zip-tie", ACT_SURRENDER_ALL);
@@ -210,7 +209,7 @@ static int build_tab_items(int tab, menu_item_t *out, int max_items) {
         ADD_TOGGLE("No Motion Blur", "Crisp image while turning", g_mods.no_motion_blur, 1);
         ADD_TOGGLE("No Depth of Field", "Disable ADS / background blur", g_mods.no_dof, 1);
         ADD_TOGGLE("No Bloom / Lens Flare", "Cleaner high-contrast night lighting", g_mods.no_bloom, 1);
-        ADD_INT   ("Screen Percentage", "Internal resolution scale (50% - 100%)", g_mods.screen_pct, 50, 100, 5, "%d%%", 1);
+        ADD_INT   ("Screen Percentage", "Internal resolution scale (50% - 100%)", g_mods.screen_pct, 50, 100, 5, "%", 1);
         ADD_ACTION("Activate UE5 CheatManager", "Manually spawn UReadyOrNotCheatManager", ACT_ENABLE_CHEATS);
         ADD_TOGGLE("Show Closed Watermark Pill", "Show/hide compact top-left status badge", g_show_pill, 0);
         break;
@@ -277,21 +276,17 @@ static int count_active_mods(void) {
     if (g_mods.assist_enabled) c++;
     if (g_mods.freeze_ai) c++;
     if (g_mods.ai_blind) c++;
-    if (fabsf(g_mods.time_dilation - 1.0f) > 0.02f) c++;
+    if (gt_fabsf(g_mods.time_dilation - 1.0f) > 0.02f) c++;
     return c;
 }
 
 static void draw_corner_brackets(void *canvas, float x, float y, float w, float h, float len, float thick, FLinearColor col) {
-    /* Top-left */
     ue_draw_line(canvas, x, y, x + len, y, thick, col);
     ue_draw_line(canvas, x, y, x, y + len, thick, col);
-    /* Top-right */
     ue_draw_line(canvas, x + w - len, y, x + w, y, thick, col);
     ue_draw_line(canvas, x + w, y, x + w, y + len, thick, col);
-    /* Bottom-left */
     ue_draw_line(canvas, x, y + h, x + len, y + h, thick, col);
     ue_draw_line(canvas, x, y + h - len, x, y + h, thick, col);
-    /* Bottom-right */
     ue_draw_line(canvas, x + w - len, y + h, x + w, y + h, thick, col);
     ue_draw_line(canvas, x + w, y + h - len, x + w, y + h, thick, col);
 }
@@ -315,7 +310,6 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
         return;
     }
 
-    /* Hold-repeat for D-PAD navigation & sliders */
     uint32_t nav_mask = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
     uint32_t repeat   = 0;
     if (btns & nav_mask) {
@@ -328,14 +322,12 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
     }
     uint32_t trig = pressed | repeat;
 
-    /* Close menu on CIRCLE */
     if (pressed & PAD_CIRCLE) {
         g_menu_open = false;
         g_prev_buttons = btns;
         return;
     }
 
-    /* Switch tabs with L1 / R1 */
     if (g_combo_lock == 0) {
         if (pressed & PAD_L1) {
             g_tab = (g_tab + TAB_COUNT - 1) % TAB_COUNT;
@@ -384,7 +376,6 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
             if (*fp > it->fmax) *fp = it->fmax;
             trigger_on_change(it->on_change_flag);
         } else if (pressed & PAD_CROSS) {
-            /* Quick reset to stock/default on X */
             *fp = (it->fmin <= 1.0f && it->fmax >= 1.0f) ? 1.0f : it->fmin;
             trigger_on_change(it->on_change_flag);
         }
@@ -401,7 +392,7 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
         }
     } else if (it->kind == ITEM_CHOICE) {
         int *ip = (int *)it->ptr;
-        if ((trig & PAD_LEFT)) {
+        if (trig & PAD_LEFT) {
             *ip = (*ip + it->choice_count - 1) % it->choice_count;
             trigger_on_change(it->on_change_flag);
         } else if ((trig & PAD_RIGHT) || (pressed & PAD_CROSS)) {
@@ -421,13 +412,10 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     if (!is_valid_ptr(hud) || !is_valid_ptr(canvas)) return;
     g_frame_tick++;
 
-    menu_item_t items[MAX_ARMORY_WEAPONS + 4];
-    int count = build_tab_items(g_tab, items, MAX_ARMORY_WEAPONS + 4);
+    int count = build_tab_items(g_tab, g_items, MAX_ARMORY_WEAPONS + 4);
+    handle_input(pad_buttons, g_items, count);
 
-    handle_input(pad_buttons, items, count);
-
-    /* Rebuild in case tab switched during handle_input */
-    count = build_tab_items(g_tab, items, MAX_ARMORY_WEAPONS + 4);
+    count = build_tab_items(g_tab, g_items, MAX_ARMORY_WEAPONS + 4);
     if (g_sel[g_tab] >= count) g_sel[g_tab] = (count > 0) ? (count - 1) : 0;
 
     int32_t sw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
@@ -457,20 +445,26 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     if (!g_menu_open) {
         if (!g_show_pill) return;
         float px = 28.0f * S, py = 22.0f * S;
-        float pw = 295.0f * S, ph = 32.0f * S;
+        float pw = 305.0f * S, ph = 32.0f * S;
         int active = count_active_mods();
 
         ue_draw_rect(hud, px, py, pw, ph, col_bg);
         ue_draw_rect(hud, px, py, 4.0f * S, ph, col_cyan);
+        if (g_hook_stage < 5) g_hook_stage = 5;
+
         ue_draw_box(canvas, px, py, pw, ph, 1.2f * S, col_border);
+        if (g_hook_stage < 6) g_hook_stage = 6;
 
         char pill_txt[64];
+        char *p = gt_append_str(pill_txt, pill_txt + sizeof(pill_txt) - 1, "RON HUD " RON_MENU_VERSION " [L1+DOWN] | ");
         if (active > 0) {
-            snprintf(pill_txt, sizeof(pill_txt), "RON HUD " RON_MENU_VERSION " [L1+DOWN] | %d ON", active);
+            p = gt_append_int(p, pill_txt + sizeof(pill_txt) - 1, active);
+            gt_append_str(p, pill_txt + sizeof(pill_txt) - 1, " ON");
         } else {
-            snprintf(pill_txt, sizeof(pill_txt), "RON HUD " RON_MENU_VERSION " [L1+DOWN] | READY");
+            gt_append_str(p, pill_txt + sizeof(pill_txt) - 1, "READY");
         }
         ue_draw_text_shadow(hud, pill_txt, px + 12.0f * S, py + 8.0f * S, 0.92f * S, col_white);
+        if (g_hook_stage < 7) g_hook_stage = 7;
         return;
     }
 
@@ -503,10 +497,10 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     ue_draw_text_shadow(hud, "READY OR NOT // TACTICAL HUD", x + 16.0f * S, y + 12.0f * S, 1.20f * S, col_white);
     ue_draw_text_shadow(hud, "PS5 14.42  |  " RON_MENU_VERSION, x + 16.0f * S, y + 33.0f * S, 0.80f * S, col_cyan);
 
-    /* Active count badge on top-right of header */
     int active_cnt = count_active_mods();
     char badge[32];
-    snprintf(badge, sizeof(badge), "%d ACTIVE", active_cnt);
+    char *bp = gt_append_int(badge, badge + sizeof(badge) - 1, active_cnt);
+    gt_append_str(bp, badge + sizeof(badge) - 1, " ACTIVE");
     float bw = 104.0f * S, bh = 24.0f * S;
     float bx = x + panel_w - bw - 14.0f * S;
     float by = y + 14.0f * S;
@@ -520,9 +514,17 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     ue_draw_line(canvas, x, ty, x + panel_w, ty, 1.0f * S, col_border);
 
     char telem[128];
-    snprintf(telem, sizeof(telem), "HP:%d/%d  |  HOSTILES:%d  |  WEP:%.16s  |  WEB :6165",
-             g_mods.live_hp, g_mods.live_max_hp > 0 ? g_mods.live_max_hp : 100,
-             g_mods.live_suspects_alive, g_mods.live_weapon_name);
+    char *tp = telem;
+    char *tend = telem + sizeof(telem) - 1;
+    tp = gt_append_str(tp, tend, "HP:");
+    tp = gt_append_int(tp, tend, g_mods.live_hp);
+    tp = gt_append_str(tp, tend, "/");
+    tp = gt_append_int(tp, tend, g_mods.live_max_hp > 0 ? g_mods.live_max_hp : 100);
+    tp = gt_append_str(tp, tend, "  |  HOSTILES:");
+    tp = gt_append_int(tp, tend, g_mods.live_suspects_alive);
+    tp = gt_append_str(tp, tend, "  |  WEP:");
+    tp = gt_append_str_max(tp, tend, g_mods.live_weapon_name, 16);
+    gt_append_str(tp, tend, "  |  WEB :6165");
     FLinearColor hp_col = (g_mods.live_hp < 40 && g_mods.live_max_hp > 0) ? col_red : col_muted;
     ue_draw_text_shadow(hud, telem, x + 14.0f * S, ty + 8.0f * S, 0.82f * S, hp_col);
 
@@ -558,13 +560,13 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     int vis_end = scr + max_vis;
     if (vis_end > count) vis_end = count;
 
-    float pulse = 0.78f + 0.22f * sinf((float)g_frame_tick * 0.12f);
+    float pulse = 0.78f + 0.22f * gt_sinf((float)g_frame_tick * 0.12f);
 
     for (int i = scr; i < vis_end; i++) {
         int slot = i - scr;
         float ry = list_y + (float)slot * row_h;
         bool is_sel = (i == sel);
-        menu_item_t *it = &items[i];
+        menu_item_t *it = &g_items[i];
 
         if (is_sel) {
             FLinearColor sel_bg = { 0.08f, 0.30f, 0.42f, 0.42f * pulse + 0.18f };
@@ -575,10 +577,8 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
             ue_draw_rect(hud, x + 8.0f * S, ry + 2.0f * S, panel_w - 22.0f * S, row_h - 4.0f * S, (FLinearColor){ 1.0f, 1.0f, 1.0f, 0.03f });
         }
 
-        /* Label */
         ue_draw_text_shadow(hud, it->label, x + 22.0f * S, ry + 11.0f * S, 0.94f * S, is_sel ? col_white : col_muted);
 
-        /* Right-aligned control widget */
         float ctrl_right = x + panel_w - 24.0f * S;
         if (it->kind == ITEM_TOGGLE) {
             bool on = *(bool *)it->ptr;
@@ -602,21 +602,25 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
             float bar_y = ry + (row_h - bar_h) * 0.5f;
 
             ue_draw_rect(hud, bar_x, bar_y, bar_w, bar_h, col_off_bg);
-            ue_draw_rect(hud, bar_x, bar_y, bar_w * pct, bar_h, col_cyan);
+            if (pct > 0.001f) ue_draw_rect(hud, bar_x, bar_y, bar_w * pct, bar_h, col_cyan);
             ue_draw_box(canvas, bar_x, bar_y, bar_w, bar_h, 1.0f * S, col_border);
-            /* Knob */
             float kx = bar_x + bar_w * pct - 3.0f * S;
             ue_draw_rect(hud, kx, bar_y - 3.0f * S, 6.0f * S, bar_h + 6.0f * S, col_white);
 
             char vbuf[32];
-            if (it->kind == ITEM_FLOAT) snprintf(vbuf, sizeof(vbuf), it->fmt, val);
-            else                        snprintf(vbuf, sizeof(vbuf), it->fmt, *(int *)it->ptr);
+            char *vp = vbuf;
+            char *vend = vbuf + sizeof(vbuf) - 1;
+            if (it->kind == ITEM_FLOAT) vp = gt_append_fixed(vp, vend, val, it->decimals);
+            else                        vp = gt_append_int(vp, vend, *(int *)it->ptr);
+            gt_append_str(vp, vend, it->suffix);
             ue_draw_text_shadow(hud, vbuf, ctrl_right - val_w, ry + 11.0f * S, 0.90f * S, is_sel ? col_cyan : col_white);
         } else if (it->kind == ITEM_CHOICE) {
             int idx = *(int *)it->ptr;
             if (idx < 0 || idx >= it->choice_count) idx = 0;
             char cbuf[40];
-            snprintf(cbuf, sizeof(cbuf), "< %s >", it->choices[idx]);
+            char *cp = gt_append_str(cbuf, cbuf + sizeof(cbuf) - 1, "< ");
+            cp = gt_append_str(cp, cbuf + sizeof(cbuf) - 1, it->choices[idx]);
+            gt_append_str(cp, cbuf + sizeof(cbuf) - 1, " >");
             float pw = 128.0f * S, ph = 24.0f * S;
             float px = ctrl_right - pw;
             float py = ry + (row_h - ph) * 0.5f;
@@ -634,13 +638,11 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
         }
     }
 
-    /* Empty Armory hint */
     if (g_tab == TAB_ARMORY && g_mods.armory_count == 0) {
         ue_draw_text_shadow(hud, "Press X on 'Scan Level Weapons' to list all guns in this mission.",
                             x + 22.0f * S, list_y + row_h + 18.0f * S, 0.85f * S, col_muted);
     }
 
-    /* Vertical scrollbar if count > max_vis */
     if (count > max_vis) {
         float track_x = x + panel_w - 10.0f * S;
         float track_y = list_y + 2.0f * S;
@@ -656,8 +658,8 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     float desc_y = tab_y + tab_h + list_h;
     ue_draw_rect(hud, x, desc_y, panel_w, desc_h, col_telem);
     ue_draw_line(canvas, x, desc_y, x + panel_w, desc_y, 1.0f * S, col_border);
-    if (count > 0 && sel < count && items[sel].desc) {
-        ue_draw_text_shadow(hud, items[sel].desc, x + 16.0f * S, desc_y + 8.0f * S, 0.82f * S, col_cyan);
+    if (count > 0 && sel < count && g_items[sel].desc) {
+        ue_draw_text_shadow(hud, g_items[sel].desc, x + 16.0f * S, desc_y + 8.0f * S, 0.82f * S, col_cyan);
     }
 
     /* 6. Controller Hint Footer */

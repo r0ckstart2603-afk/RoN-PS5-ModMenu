@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define RON_MENU_VERSION "v1.6"
+#define RON_MENU_VERSION "v1.7"
 
 /* ============================================================================
  * Ready or Not (PPSA18605) v01.001.008 — Verified PS5 Offsets (eboot.bin)
@@ -15,7 +15,7 @@
 #define OFF_GWHITE_TEXTURE                   0x06F8D918ULL
 
 /* Native UE5 Engine Functions (relative to eboot.bin base) */
-#define OFF_FN_FNAME_TOSTRING                0x001E63C0ULL /* void (const FName*, FString* Out) */
+#define OFF_FN_FNAME_TOSTRING                0x001E63C0ULL /* FString (sret FString* Out, const FName* This) */
 #define OFF_FN_FNAME_CTOR_WCHAR              0x0035A970ULL /* void (FName* Out, const uint16_t* Str, int32_t FindType) */
 #define OFF_FN_FMEMORY_FREE                  0x00090CD0ULL /* void (void* Ptr) */
 
@@ -29,6 +29,8 @@
 #define OFF_FN_WORLD_GET_WORLD_SETTINGS      0x02BA2F00ULL /* AWorldSettings* (UWorld*, bool, bool) */
 
 /* AHUD & UCanvas Native Rendering (relative to eboot.bin base) */
+#define OFF_FN_HUD_POST_RENDER               0x0255D380ULL /* void AHUD::PostRender(AHUD*) */
+#define OFF_FN_HUD_DRAW_HUD                  0x0255FD70ULL /* void AHUD::DrawHUD(AHUD*) */
 #define OFF_FN_HUD_DRAW_TEXT                 0x0255AF00ULL /* void (AHUD*, const FString*, FLinearColor, float x, float y, UFont*, float scale, uint8_t bScalePos) */
 #define OFF_FN_HUD_IS_CANVAS_VALID           0x02560130ULL /* bool (AHUD*) */
 #define OFF_FN_CANVAS_K2_DRAW_BOX            0x02B4CD10ULL /* void (UCanvas*, FVector2D pos, FVector2D size, float thickness, FLinearColor) */
@@ -37,16 +39,16 @@
 #define OFF_FN_TILE_ITEM_CTOR                0x02B56BB0ULL /* void (void* FCanvasTileItem, const FVector2D* pos, void* FTexture, const FVector2D* size, const FLinearColor*) */
 
 /* Ready or Not Gameplay & Class Functions (relative to eboot.bin base) */
-#define OFF_FN_RON_CHAR_STATIC_CLASS         0x03C60040ULL /* UClass* () */
-#define OFF_FN_BASE_WEAPON_STATIC_CLASS      0x03BD9880ULL /* UClass* () */
-#define OFF_FN_BASE_MAG_WEAPON_STATIC_CLASS  0x03BEB1D0ULL /* UClass* () */
+#define OFF_FN_RON_CHAR_STATIC_CLASS         0x03C60040ULL /* UClass* () — AReadyOrNotCharacter */
+#define OFF_FN_BALLISTICS_SHIELD_STATIC_CLS  0x03BD9880ULL /* UClass* () — ABallisticsShield */
+#define OFF_FN_BASE_MAG_WEAPON_STATIC_CLASS  0x03BEB1D0ULL /* UClass* () — ABaseMagazineWeapon */
 
 #define OFF_FN_RON_SET_FOV                   0x0430B400ULL /* bool (float NewFOV) */
 #define OFF_FN_RON_SET_RUN_SPEED             0x04025390ULL /* void (AReadyOrNotCharacter*, float Speed) */
 #define OFF_FN_RON_CHAR_IS_SUSPECT           0x04390B00ULL /* bool (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_IS_CIVILIAN          0x04393880ULL /* bool (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_IS_DEAD              0x0437AF80ULL /* bool (AReadyOrNotCharacter*) */
-#define OFF_FN_RON_CHAR_GET_EQUIP_WEAPON     0x0438FD50ULL /* ABaseWeapon* (AReadyOrNotCharacter*) */
+#define OFF_FN_RON_CHAR_GET_EQUIP_WEAPON     0x0438FD50ULL /* ABaseMagazineWeapon* (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_GET_EQUIP_ITEM       0x04397DE0ULL /* ABaseItem* (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_GET_CURRENT_HEALTH   0x0438F7A0ULL /* float (AReadyOrNotCharacter*) */
 #define OFF_FN_RON_CHAR_INCAPACITATE         0x04391420ULL /* void (AReadyOrNotCharacter*) — ProcessEvent Incapacitate */
@@ -60,8 +62,9 @@
 #define OFF_FN_CM_SET_DMG_MULT_WEAPONS       0x043BAFE0ULL /* void (UReadyOrNotCheatManager*, float Mult) */
 #define OFF_FN_CM_SET_DMG_MULT_GRENADES      0x043BB000ULL /* void (UReadyOrNotCheatManager*, float Mult) */
 
-/* VTable Byte Offsets */
-#define VOFF_HUD_DRAW_HUD                    0x0758U /* AHUD::DrawHUD() */
+/* VTable Byte Offsets (Verified directly from UGameViewportClient::Draw & AHUD vtable 0x63d0a60) */
+#define VOFF_HUD_POST_RENDER                 0x07A0U /* AHUD::PostRender() -> 0x255D380 (called every frame!) */
+#define VOFF_HUD_DRAW_HUD                    0x07A8U /* AHUD::DrawHUD() -> 0x255FD70 / 0x4124F90 */
 #define VOFF_PC_SET_CONTROL_ROTATION         0x0770U /* AController::SetControlRotation(const FRotator&) */
 #define VOFF_PC_ENABLE_CHEATS                0x0BA0U /* APlayerController::EnableCheats() */
 #define VOFF_WS_SET_TIME_DILATION            0x0760U /* AWorldSettings::SetTimeDilation(float) */
@@ -72,6 +75,7 @@
 #define VOFF_SCENE_GET_SOCKET_LOC            0x04E8U /* USceneComponent::GetSocketLocation(FName) */
 
 /* Struct Field Offsets (Verified from UE5 FPropertyParams reflection) */
+#define OFF_UOBJECT_FLAGS                    0x0008U /* EObjectFlags (bit 0x60000000 = GC/PendingKill) */
 #define OFF_UOBJECT_NAME                     0x0018U /* FName (8 bytes) */
 
 #define OFF_ENGINE_GAME_VIEWPORT             0x0A58U /* UGameViewportClient* */
@@ -93,6 +97,7 @@
 #define OFF_HUD_CANVAS                       0x02F0U /* UCanvas* */
 #define OFF_CANVAS_SIZEX                     0x0040U /* int32_t */
 #define OFF_CANVAS_SIZEY                     0x0044U /* int32_t */
+#define OFF_CANVAS_FCANVAS                   0x02E0U /* FCanvas* (must be non-NULL for DrawItem!) */
 
 #define OFF_ACTOR_ROOT_COMP                  0x01A8U /* USceneComponent* */
 #define OFF_SCENECOMP_REL_LOC                0x0130U /* FVector (3 doubles) */
