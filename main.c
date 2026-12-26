@@ -46,6 +46,7 @@ char              g_menu_event_msg[96];
 volatile uint32_t g_pad_buttons      = 0;
 volatile uint8_t  g_pad_l2           = 0;
 volatile int      g_pad_read_ok      = 0;
+volatile int      g_pawn_is_ron      = 0;
 
 static volatile int32_t g_last_cw      = 0;
 static volatile int32_t g_last_ch      = 0;
@@ -176,7 +177,7 @@ static void my_post_render(void *hud) {
     }
     if (g_hook_stage < 2) g_hook_stage = 2;
 
-    if (!is_valid_ptr(hud)) return;
+    if (!is_valid_uobject(hud)) return;
     void *canvas = *(void **)((uint8_t *)hud + OFF_HUD_CANVAS);
     if (!is_valid_ptr(canvas)) return;
     void *fcanvas = *(void **)((uint8_t *)canvas + OFF_CANVAS_FCANVAS);
@@ -243,6 +244,7 @@ int main(void) {
 
     /* Persistent 125 Hz loop: polls DualSense cleanly + maintains HUD PostRender hook */
     void    *pending_hud      = NULL;
+    int      pending_hud_hits = 0;
     void    *last_diag_vp     = (void *)1;
     void    *last_diag_w      = (void *)1;
     void    *last_diag_pc     = (void *)1;
@@ -252,6 +254,7 @@ int main(void) {
     uint32_t last_menu_seq    = 0;
     uint32_t last_menu_stage  = 0;
     uint32_t logged_open_mile = 0;
+    int      hb_remaining     = 0;
     uint32_t tick             = 0;
 
     while (1) {
@@ -268,9 +271,10 @@ int main(void) {
         if (mseq != last_menu_seq) {
             __sync_synchronize();
             last_menu_seq = mseq;
-            ron_log("[MENU] %s (open_f=%u mstage=%u total_f=%u)",
+            if (hb_remaining < 5) hb_remaining = 5;
+            ron_log("[MENU] %s (open_f=%u mstage=%u total_f=%u ron_pawn=%d)",
                     g_menu_event_msg, (unsigned)g_menu_open_frames,
-                    (unsigned)g_menu_stage, (unsigned)g_draw_frames);
+                    (unsigned)g_menu_stage, (unsigned)g_draw_frames, (int)g_pawn_is_ron);
         }
 
         uint32_t mst = g_menu_stage;
@@ -290,10 +294,19 @@ int main(void) {
 
         if (!logged_first && g_draw_frames > 0) {
             logged_first = true;
-            ron_log("[DRAW] First PostRender frame rendered! canvas=%dx%d fcanvas=%p (frames=%u stage=%u)",
+            hb_remaining = 10;
+            ron_log("[DRAW] First PostRender frame rendered! canvas=%dx%d fcanvas=%p (frames=%u stage=%u ron_pawn=%d)",
                     (int)g_last_cw, (int)g_last_ch, (void *)g_last_fcanvas,
-                    (unsigned)g_draw_frames, (unsigned)g_hook_stage);
+                    (unsigned)g_draw_frames, (unsigned)g_hook_stage, (int)g_pawn_is_ron);
             ron_notify("RoN HUD " RON_MENU_VERSION " LIVE!\nPress L3 + D-PAD DOWN (or L1+DOWN)");
+        }
+
+        if (hb_remaining > 0 && (tick % 125) == 0) {
+            hb_remaining--;
+            ron_log("[HB] frames=%u open=%d open_f=%u mstage=%u hstage=%u ron_pawn=%d btns=0x%x",
+                    (unsigned)g_draw_frames, menu_is_open() ? 1 : 0, (unsigned)g_menu_open_frames,
+                    (unsigned)g_menu_stage, (unsigned)g_hook_stage, (int)g_pawn_is_ron,
+                    (unsigned)g_pad_buttons);
         }
 
         if ((tick % 250) == 0 || g_pad_handle <= 0) {
@@ -305,7 +318,7 @@ int main(void) {
             void *vp    = ue_get_viewport();
             void *world = ue_get_world();
             void *pc    = ue_get_pc();
-            void *hud   = ue_get_hud(pc);
+            void *hud   = is_valid_uobject(pc) ? ue_get_hud(pc) : NULL;
 
             if (vp != last_diag_vp || world != last_diag_w || pc != last_diag_pc || hud != last_diag_hud) {
                 last_diag_vp  = vp;
@@ -319,30 +332,40 @@ int main(void) {
                         vp, gi_vp, gi_eng, gw, world, pc, hud);
             }
 
-            if (is_valid_ptr(hud) && hud != ue_current_hooked_hud()) {
+            if (is_valid_uobject(hud) && hud != ue_current_hooked_hud()) {
                 if (hud == pending_hud) {
-                    void **vt = *(void ***)hud;
-                    if (is_valid_ptr(vt)) {
-                        uintptr_t pr_addr = (uintptr_t)vt[VOFF_HUD_POST_RENDER / 8];
-                        uintptr_t dh_addr = (uintptr_t)vt[VOFF_HUD_DRAW_HUD / 8];
-                        ron_log("[HOOK] Candidate HUD=%p vt=%p PostRender=0x%llx (off=0x%llx) DrawHUD=0x%llx (off=0x%llx)",
-                                hud, (void *)vt,
-                                (unsigned long long)pr_addr, (unsigned long long)(pr_addr - g_eboot_base),
-                                (unsigned long long)dh_addr, (unsigned long long)(dh_addr - g_eboot_base));
-                        if (pr_addr >= g_eboot_base && pr_addr < g_eboot_base + 0x5700000ULL) {
-                            g_draw_frames = 0;
-                            g_hook_stage  = 0;
-                            last_stage    = 0;
-                            logged_first  = false;
-                            ue_hook_hud(hud, my_post_render, &g_orig_post_render);
+                    pending_hud_hits++;
+                    if (pending_hud_hits >= 5) {
+                        void **vt = *(void ***)hud;
+                        if (is_valid_ptr(vt)) {
+                            uintptr_t pr_addr = (uintptr_t)vt[VOFF_HUD_POST_RENDER / 8];
+                            uintptr_t dh_addr = (uintptr_t)vt[VOFF_HUD_DRAW_HUD / 8];
+                            ron_log("[HOOK] Candidate HUD=%p vt=%p PostRender=0x%llx (off=0x%llx) DrawHUD=0x%llx (off=0x%llx)",
+                                    hud, (void *)vt,
+                                    (unsigned long long)pr_addr, (unsigned long long)(pr_addr - g_eboot_base),
+                                    (unsigned long long)dh_addr, (unsigned long long)(dh_addr - g_eboot_base));
+                            if (pr_addr >= g_eboot_base && pr_addr < g_eboot_base + 0x5700000ULL) {
+                                g_draw_frames      = 0;
+                                g_hook_stage       = 0;
+                                g_menu_open_frames = 0;
+                                g_menu_stage       = 0;
+                                last_stage         = 0;
+                                last_menu_stage    = 0;
+                                logged_open_mile   = 0;
+                                logged_first       = false;
+                                ue_hook_hud(hud, my_post_render, &g_orig_post_render);
+                            }
                         }
+                        pending_hud = NULL;
+                        pending_hud_hits = 0;
                     }
-                    pending_hud = NULL;
                 } else {
                     pending_hud = hud;
+                    pending_hud_hits = 1;
                 }
             } else {
                 pending_hud = NULL;
+                pending_hud_hits = 0;
             }
         }
 

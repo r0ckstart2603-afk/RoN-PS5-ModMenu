@@ -190,8 +190,33 @@ static void apply_cheat_manager_flags(void *pc) {
 static bool g_speed_dirty  = false;
 static bool g_sprint_dirty = false;
 
+static void *get_ron_char_uclass(void) {
+    static void *cached = NULL;
+    if (!cached && g_eboot_base) {
+        fn_static_class_t fn = (fn_static_class_t)(g_eboot_base + OFF_FN_RON_CHAR_STATIC_CLASS);
+        void *c = fn();
+        if (is_valid_ptr(c)) cached = c;
+    }
+    return cached;
+}
+
+static void *get_base_mag_wep_uclass(void) {
+    static void *cached = NULL;
+    if (!cached && g_eboot_base) {
+        fn_static_class_t fn = (fn_static_class_t)(g_eboot_base + OFF_FN_BASE_MAG_WEAPON_STATIC_CLASS);
+        void *c = fn();
+        if (is_valid_ptr(c)) cached = c;
+    }
+    return cached;
+}
+
 static void apply_player_and_weapon_mods(void *pawn) {
-    if (!is_valid_uobject(pawn)) return;
+    void *char_cls = get_ron_char_uclass();
+    if (!ue_is_a(pawn, char_cls)) {
+        g_pawn_is_ron = 0;
+        return;
+    }
+    g_pawn_is_ron = 1;
     uint8_t *cp = (uint8_t *)pawn;
 
     /* Health Component (read-only telemetry when mods OFF) */
@@ -263,10 +288,10 @@ static void apply_player_and_weapon_mods(void *pawn) {
         pr->X = 0.0; pr->Y = 0.0; pr->Z = 0.0;
     }
 
-    /* Equipped Weapon (GetEquippedWeapon guarantees ABaseMagazineWeapon* or NULL!) */
+    /* Equipped Weapon (verified ABaseMagazineWeapon via IsA!) */
     fn_char_ptr_t get_wep = (fn_char_ptr_t)(g_eboot_base + OFF_FN_RON_CHAR_GET_EQUIP_WEAPON);
     void *wep = get_wep(pawn);
-    if (!is_valid_uobject(wep)) return;
+    if (!ue_is_a(wep, get_base_mag_wep_uclass())) return;
 
     static void *last_named_wep = NULL;
     if (wep != last_named_wep) {
@@ -438,7 +463,7 @@ static void handle_armory(void *world, void *pawn) {
     int idx = g_mods.req_equip_armory_idx;
     if (idx >= 0) {
         g_mods.req_equip_armory_idx = -1;
-        if (idx < g_mods.armory_count && is_valid_uobject(pawn)) {
+        if (idx < g_mods.armory_count && ue_is_a(pawn, get_ron_char_uclass())) {
             void *target_wep = g_mods.armory[idx].actor;
             void *inv = *(void **)((uint8_t *)pawn + OFF_RON_CHAR_INV_COMP);
             if (is_valid_uobject(target_wep) && is_valid_uobject(inv)) {

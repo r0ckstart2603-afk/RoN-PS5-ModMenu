@@ -13,6 +13,7 @@ extern char              g_menu_event_msg[96];
 extern volatile uint32_t g_pad_buttons;
 extern volatile uint8_t  g_pad_l2;
 extern volatile int      g_pad_read_ok;
+extern volatile int      g_pawn_is_ron;
 
 static inline bool is_valid_ptr(const void *p) {
     uintptr_t v = (uintptr_t)p;
@@ -28,6 +29,19 @@ static inline bool is_valid_uobject(const void *obj) {
     if (!is_valid_ptr(obj)) return false;
     uint32_t flags = *(const uint32_t *)((const uint8_t *)obj + OFF_UOBJECT_FLAGS);
     return (flags & 0x60000000U) == 0;
+}
+
+/* Exact UE5 FStructBaseChain IsA() check (matches eboot 0x438fd87) */
+static inline bool ue_is_a(const void *obj, const void *target_uclass) {
+    if (!is_valid_uobject(obj) || !is_valid_ptr(target_uclass)) return false;
+    const uint8_t *cls = *(const uint8_t *const *)((const uint8_t *)obj + 0x10);
+    if (!is_valid_ptr(cls)) return false;
+    int32_t target_idx = *(const int32_t *)((const uint8_t *)target_uclass + 0x38);
+    int32_t obj_idx    = *(const int32_t *)(cls + 0x38);
+    if (target_idx < 0 || target_idx > obj_idx || obj_idx > 64) return false;
+    const void *const *chain = *(const void *const *const *)(cls + 0x30);
+    if (!is_valid_ptr(chain)) return false;
+    return chain[target_idx] == (const void *)((const uint8_t *)target_uclass + 0x30);
 }
 
 /* ============================================================================
