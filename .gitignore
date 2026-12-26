@@ -1,4 +1,4 @@
 *.o
 *.zip
 RoN_ModMenu*.elf
-!release/RoN_ModMenu_v1.6.elf
+!release/*.elf
