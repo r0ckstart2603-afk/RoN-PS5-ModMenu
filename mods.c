@@ -22,7 +22,9 @@ typedef struct {
 } wep_backup_t;
 
 static wep_backup_t g_wep_bk[8];
-static int          g_wep_bk_count = 0;
+static int          g_wep_bk_count   = 0;
+static void        *g_last_world     = NULL;
+static void        *g_last_named_wep = NULL;
 
 static wep_backup_t *find_wep_backup(void *wep) {
     for (int i = 0; i < g_wep_bk_count; i++) {
@@ -293,9 +295,8 @@ static void apply_player_and_weapon_mods(void *pawn) {
     void *wep = get_wep(pawn);
     if (!ue_is_a(wep, get_base_mag_wep_uclass())) return;
 
-    static void *last_named_wep = NULL;
-    if (wep != last_named_wep) {
-        last_named_wep = wep;
+    if (wep != g_last_named_wep) {
+        g_last_named_wep = wep;
         char raw_nm[64];
         ue_get_object_name(wep, raw_nm, sizeof(raw_nm));
         clean_weapon_name(raw_nm, g_mods.live_weapon_name, sizeof(g_mods.live_weapon_name));
@@ -466,7 +467,7 @@ static void handle_armory(void *world, void *pawn) {
         if (idx < g_mods.armory_count && ue_is_a(pawn, get_ron_char_uclass())) {
             void *target_wep = g_mods.armory[idx].actor;
             void *inv = *(void **)((uint8_t *)pawn + OFF_RON_CHAR_INV_COMP);
-            if (is_valid_uobject(target_wep) && is_valid_uobject(inv)) {
+            if (ue_is_a(target_wep, get_base_mag_wep_uclass()) && is_valid_uobject(inv)) {
                 fn_inv_add_t add_fn = (fn_inv_add_t)(g_eboot_base + OFF_FN_INV_ADD_ITEM);
                 fn_inv_put_hands_t put_fn = (fn_inv_put_hands_t)(g_eboot_base + OFF_FN_INV_PUT_IN_HANDS);
                 add_fn(inv, target_wep);
@@ -789,6 +790,23 @@ void mods_tick_gamethread(void *hud, void *canvas, uint32_t pad_buttons, uint8_t
     void *world = ue_get_world();
     void *pc    = ue_get_pc();
     if (!is_valid_uobject(world) || !is_valid_uobject(pc)) return;
+
+    if (world != g_last_world) {
+        g_last_world              = world;
+        g_wep_bk_count            = 0;
+        g_last_named_wep          = NULL;
+        g_speed_dirty             = false;
+        g_sprint_dirty            = false;
+        g_ai_frozen_dirty         = false;
+        g_mods.armory_count       = 0;
+        g_mods.req_equip_armory_idx = -1;
+        g_mods.live_hp            = 0;
+        g_mods.live_max_hp        = 0;
+        g_mods.live_suspects_alive = 0;
+        g_mods.live_civs_alive    = 0;
+        gt_append_str(g_mods.live_weapon_name,
+                      g_mods.live_weapon_name + sizeof(g_mods.live_weapon_name) - 1, "None");
+    }
 
     void *pawn = ue_get_pawn(pc);
     apply_cheat_manager_flags(pc);

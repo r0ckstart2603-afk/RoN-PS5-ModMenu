@@ -343,22 +343,58 @@ void ue_enable_cheats(void *pc) {
 
 #define HUD_VTABLE_PREFIX 4
 #define HUD_VTABLE_SLOTS  320
+#define HUD_SHADOW_POOL   8
 
-static void        *g_hooked_hud   = NULL;
-static void       **g_orig_vtable  = NULL;
-static void        *g_shadow_vt_raw[HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS] __attribute__((aligned(64)));
+typedef struct {
+    void            *raw[HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS];
+    void            *hud;
+    void           **orig_vt;
+    fn_post_render_t orig_pr;
+} hud_shadow_slot_t;
+
+static hud_shadow_slot_t g_shadow_pool[HUD_SHADOW_POOL] __attribute__((aligned(64)));
+static int               g_shadow_active = -1;
+static int               g_shadow_next   = 0;
+static void *volatile    g_hooked_hud    = NULL;
+
+static bool is_our_shadow_vt(void **vt) {
+    for (int i = 0; i < HUD_SHADOW_POOL; i++) {
+        if (vt == &g_shadow_pool[i].raw[HUD_VTABLE_PREFIX]) return true;
+    }
+    return false;
+}
 
 void *ue_current_hooked_hud(void) {
     return g_hooked_hud;
+}
+
+fn_post_render_t ue_lookup_orig_post_render(void *hud) {
+    for (int i = 0; i < HUD_SHADOW_POOL; i++) {
+        if (g_shadow_pool[i].hud == hud && g_shadow_pool[i].orig_pr) {
+            return g_shadow_pool[i].orig_pr;
+        }
+    }
+    return NULL;
+}
+
+static void restore_slot_vtable(int slot_idx) {
+    if (slot_idx < 0 || slot_idx >= HUD_SHADOW_POOL) return;
+    hud_shadow_slot_t *s = &g_shadow_pool[slot_idx];
+    void **shadow_vt = &s->raw[HUD_VTABLE_PREFIX];
+    if (is_valid_uobject(s->hud) && is_valid_ptr(s->orig_vt)) {
+        if (*(void ***)s->hud == shadow_vt) {
+            *(void ***)s->hud = s->orig_vt;
+            __sync_synchronize();
+        }
+    }
 }
 
 bool ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig) {
     if (!is_valid_ptr(hud) || !hook_fn) return false;
     if (hud == g_hooked_hud) return true;
 
-    void **shadow_vt = &g_shadow_vt_raw[HUD_VTABLE_PREFIX];
     void **orig_vt = *(void ***)hud;
-    if (!is_valid_ptr(orig_vt) || orig_vt == shadow_vt) {
+    if (!is_valid_ptr(orig_vt) || is_our_shadow_vt(orig_vt)) {
         ron_log("[HOOK-FAIL] hud=%p orig_vt=%p (invalid or already shadow)", hud, (void *)orig_vt);
         return false;
     }
@@ -366,26 +402,41 @@ bool ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig
     const size_t idx = VOFF_HUD_POST_RENDER / 8;
     if (idx >= HUD_VTABLE_SLOTS) return false;
 
-    void *orig_fn = orig_vt[idx];
+    void *orig_fn   = orig_vt[idx];
     void *orig_draw = orig_vt[VOFF_HUD_DRAW_HUD / 8];
     if (!is_valid_code_ptr(orig_fn)) {
         ron_log("[HOOK-FAIL] hud=%p orig_fn=%p invalid code ptr", hud, orig_fn);
         return false;
     }
 
+    /* Cleanly restore previous HUD's original vtable before hooking new HUD */
+    if (g_shadow_active >= 0) {
+        restore_slot_vtable(g_shadow_active);
+    }
+
+    /* Pick a fresh slot from the rotating pool so retiring HUDs never get clobbered */
+    int slot_idx = g_shadow_next;
+    g_shadow_next = (g_shadow_next + 1) % HUD_SHADOW_POOL;
+    hud_shadow_slot_t *slot = &g_shadow_pool[slot_idx];
+    void **shadow_vt = &slot->raw[HUD_VTABLE_PREFIX];
+
     /* Explicitly copy prefix [-4..-1] + vtable [0..319] into 64-byte aligned shadow table */
     void *const *src = orig_vt - HUD_VTABLE_PREFIX;
     for (size_t i = 0; i < HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS; i++) {
-        g_shadow_vt_raw[i] = src[i];
+        slot->raw[i] = src[i];
     }
     shadow_vt[idx] = (void *)hook_fn;
 
-    g_orig_vtable = orig_vt;
-    g_hooked_hud  = hud;
+    slot->hud     = hud;
+    slot->orig_vt = orig_vt;
+    slot->orig_pr = (fn_post_render_t)orig_fn;
+
+    g_shadow_active = slot_idx;
+    g_hooked_hud    = hud;
     if (out_orig) *out_orig = (fn_post_render_t)orig_fn;
 
-    ron_log("[HOOK] Installing shadow_vt=%p on HUD=%p (orig PostRender=%p off=0x%llx, orig DrawHUD=%p off=0x%llx, hook=%p)",
-            (void *)shadow_vt, hud, orig_fn,
+    ron_log("[HOOK] Installing shadow_vt[%d]=%p on HUD=%p (orig PostRender=%p off=0x%llx, orig DrawHUD=%p off=0x%llx, hook=%p)",
+            slot_idx, (void *)shadow_vt, hud, orig_fn,
             (unsigned long long)((uintptr_t)orig_fn - g_eboot_base),
             orig_draw,
             (unsigned long long)((uintptr_t)orig_draw - g_eboot_base),
@@ -398,12 +449,9 @@ bool ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig
 }
 
 void ue_unhook_hud(void) {
-    void **shadow_vt = &g_shadow_vt_raw[HUD_VTABLE_PREFIX];
-    if (is_valid_ptr(g_hooked_hud) && is_valid_ptr(g_orig_vtable)) {
-        if (*(void ***)g_hooked_hud == shadow_vt) {
-            *(void ***)g_hooked_hud = g_orig_vtable;
-        }
+    for (int i = 0; i < HUD_SHADOW_POOL; i++) {
+        restore_slot_vtable(i);
     }
-    g_hooked_hud  = NULL;
-    g_orig_vtable = NULL;
+    g_shadow_active = -1;
+    g_hooked_hud    = NULL;
 }

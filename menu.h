@@ -18,7 +18,8 @@
 #define PAD_CIRCLE   0x00002000U
 #define PAD_CROSS    0x00004000U
 #define PAD_SQUARE   0x00008000U
-#define PAD_TOUCHPAD 0x00100000U
+#define PAD_TOUCHPAD    0x00100000U
+#define PAD_INTERCEPTED 0x80000000U
 
 void menu_init(void);
 bool menu_is_open(void);

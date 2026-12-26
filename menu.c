@@ -305,6 +305,12 @@ static void draw_corner_brackets(void *hud, float x, float y, float w, float h, 
 }
 
 static void handle_input(uint32_t btns, menu_item_t *items, int count) {
+    if (btns & PAD_INTERCEPTED) {
+        g_prev_buttons = 0;
+        g_hold_frames  = 0;
+        return;
+    }
+
     uint32_t pressed = btns & ~g_prev_buttons;
 
     /* Toggle keybind: L3 + D-PAD DOWN (clean, no command wheel) OR L1 + D-PAD DOWN */

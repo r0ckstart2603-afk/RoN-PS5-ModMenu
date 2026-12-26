@@ -99,6 +99,17 @@ static void send_http(int fd, const char *ctype, const char *body, size_t body_l
     }
 }
 
+static float clamp_f(float v, float lo, float hi) {
+    if (!(v >= lo && v <= hi)) return (v > hi) ? hi : lo;
+    return v;
+}
+
+static int clamp_i(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 static void handle_api_set(const char *query) {
     char key[64] = {0}, val[64] = {0};
     const char *kp = strstr(query, "k=");
@@ -119,14 +130,14 @@ static void handle_api_set(const char *query) {
     else if (strcmp(key, "god_mode") == 0)       g_mods.god_mode = bv;
     else if (strcmp(key, "inf_health_no_bleed") == 0) g_mods.inf_health_no_bleed = bv;
     else if (strcmp(key, "no_injury_slowdown") == 0)  g_mods.no_injury_slowdown = bv;
-    else if (strcmp(key, "speed_mult") == 0)     g_mods.speed_mult = fv;
-    else if (strcmp(key, "sprint_mult") == 0)    g_mods.sprint_mult = fv;
+    else if (strcmp(key, "speed_mult") == 0)     g_mods.speed_mult = clamp_f(fv, 1.0f, 3.0f);
+    else if (strcmp(key, "sprint_mult") == 0)    g_mods.sprint_mult = clamp_f(fv, 1.0f, 3.0f);
     else if (strcmp(key, "inf_ammo") == 0)       g_mods.inf_ammo = bv;
     else if (strcmp(key, "non_lethal_bullets") == 0) g_mods.non_lethal_bullets = bv;
     else if (strcmp(key, "no_recoil") == 0)      g_mods.no_recoil = bv;
     else if (strcmp(key, "no_spread") == 0)      g_mods.no_spread = bv;
-    else if (strcmp(key, "fire_rate_mult") == 0) g_mods.fire_rate_mult = fv;
-    else if (strcmp(key, "dmg_mult") == 0)       g_mods.dmg_mult = fv;
+    else if (strcmp(key, "fire_rate_mult") == 0) g_mods.fire_rate_mult = clamp_f(fv, 1.0f, 4.0f);
+    else if (strcmp(key, "dmg_mult") == 0)       g_mods.dmg_mult = clamp_f(fv, 1.0f, 100.0f);
     else if (strcmp(key, "inf_swat_gear") == 0)  g_mods.inf_swat_gear = bv;
     else if (strcmp(key, "hud_overlay") == 0)    g_mods.hud_overlay = bv;
     else if (strcmp(key, "show_boxes") == 0)     g_mods.show_boxes = bv;
@@ -140,22 +151,22 @@ static void handle_api_set(const char *query) {
     else if (strcmp(key, "evidence_markers") == 0)  g_mods.evidence_markers = bv;
     else if (strcmp(key, "objective_markers") == 0) g_mods.objective_markers = bv;
     else if (strcmp(key, "assist_enabled") == 0) g_mods.assist_enabled = bv;
-    else if (strcmp(key, "assist_mode") == 0)    g_mods.assist_mode = iv;
-    else if (strcmp(key, "assist_bone") == 0)    g_mods.assist_bone = iv;
+    else if (strcmp(key, "assist_mode") == 0)    g_mods.assist_mode = clamp_i(iv, 0, 2);
+    else if (strcmp(key, "assist_bone") == 0)    g_mods.assist_bone = clamp_i(iv, 0, 1);
     else if (strcmp(key, "assist_fov_circle") == 0) g_mods.assist_fov_circle = bv;
-    else if (strcmp(key, "assist_fov_px") == 0)  g_mods.assist_fov_px = fv;
-    else if (strcmp(key, "assist_smooth") == 0)  g_mods.assist_smooth = fv;
+    else if (strcmp(key, "assist_fov_px") == 0)  g_mods.assist_fov_px = clamp_f(fv, 60.0f, 400.0f);
+    else if (strcmp(key, "assist_smooth") == 0)  g_mods.assist_smooth = clamp_f(fv, 1.0f, 12.0f);
     else if (strcmp(key, "assist_ignore_surrendered") == 0) g_mods.assist_ignore_surrendered = bv;
-    else if (strcmp(key, "time_dilation") == 0)  { g_mods.time_dilation = fv; g_mods.req_apply_time = 1; }
-    else if (strcmp(key, "fov") == 0)            { g_mods.fov = fv; g_mods.req_apply_fov = 1; }
+    else if (strcmp(key, "time_dilation") == 0)  { g_mods.time_dilation = clamp_f(fv, 0.15f, 2.0f); g_mods.req_apply_time = 1; }
+    else if (strcmp(key, "fov") == 0)            { g_mods.fov = clamp_f(fv, 60.0f, 130.0f); g_mods.req_apply_fov = 1; }
     else if (strcmp(key, "freeze_ai") == 0)      g_mods.freeze_ai = bv;
     else if (strcmp(key, "ai_blind") == 0)       g_mods.ai_blind = bv;
-    else if (strcmp(key, "fps_cap_idx") == 0)    { g_mods.fps_cap_idx = iv; g_mods.req_apply_gfx = 1; }
+    else if (strcmp(key, "fps_cap_idx") == 0)    { g_mods.fps_cap_idx = clamp_i(iv, 0, 4); g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "vsync_off") == 0)      { g_mods.vsync_off = bv; g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "no_motion_blur") == 0) { g_mods.no_motion_blur = bv; g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "no_dof") == 0)         { g_mods.no_dof = bv; g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "no_bloom") == 0)       { g_mods.no_bloom = bv; g_mods.no_lens_flare = bv; g_mods.req_apply_gfx = 1; }
-    else if (strcmp(key, "screen_pct") == 0)     { g_mods.screen_pct = iv; g_mods.req_apply_gfx = 1; }
+    else if (strcmp(key, "screen_pct") == 0)     { g_mods.screen_pct = clamp_i(iv, 50, 100); g_mods.req_apply_gfx = 1; }
     else if (strcmp(key, "heal_limbs") == 0)     g_mods.req_heal_limbs = 1;
     else if (strcmp(key, "weaken_all") == 0)     g_mods.req_weaken_all = 1;
     else if (strcmp(key, "surrender_all") == 0)  g_mods.req_surrender_all = 1;

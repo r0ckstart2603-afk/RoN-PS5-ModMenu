@@ -172,11 +172,14 @@ static uintptr_t find_eboot_base(void) {
 static void my_post_render(void *hud) {
     if (g_hook_stage < 1) g_hook_stage = 1;
 
-    if (g_orig_post_render) {
-        g_orig_post_render(hud);
+    fn_post_render_t orig = ue_lookup_orig_post_render(hud);
+    if (!orig) orig = g_orig_post_render;
+    if (orig) {
+        orig(hud);
     }
     if (g_hook_stage < 2) g_hook_stage = 2;
 
+    if (hud != ue_current_hooked_hud()) return;
     if (!is_valid_uobject(hud)) return;
     void *canvas = *(void **)((uint8_t *)hud + OFF_HUD_CANVAS);
     if (!is_valid_ptr(canvas)) return;

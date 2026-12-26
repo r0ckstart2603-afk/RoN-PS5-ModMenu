@@ -213,9 +213,10 @@ void  ue_enable_cheats(void *pc);
 
 /* AHUD VTable Shadow Hook on AHUD::PostRender (+0x07A0, zero .text modification!) */
 typedef void (*fn_post_render_t)(void *hud);
-bool  ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig);
-void  ue_unhook_hud(void);
-void *ue_current_hooked_hud(void);
+bool             ue_hook_hud(void *hud, fn_post_render_t hook_fn, fn_post_render_t *out_orig);
+void             ue_unhook_hud(void);
+void            *ue_current_hooked_hud(void);
+fn_post_render_t ue_lookup_orig_post_render(void *hud);
 
 /* Logging & Notifications (ron_log/ron_notify ONLY from main thread!) */
 void ron_log(const char *fmt, ...);

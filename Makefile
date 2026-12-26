@@ -1,7 +1,7 @@
 PS5_PAYLOAD_SDK ?= /home/antigravity/ps5-payload-sdk
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
-ELF     := RoN_ModMenu_v1.9.elf
+ELF     := RoN_ModMenu_v2.0.elf
 SRCS    := main.c ue5.c mods.c menu.c webui.c
 OBJS    := $(SRCS:.c=.o)
 
