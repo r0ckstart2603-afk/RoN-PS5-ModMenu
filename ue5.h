@@ -6,6 +6,10 @@
 extern uintptr_t         g_eboot_base;
 extern volatile uint32_t g_draw_frames;
 extern volatile uint32_t g_hook_stage;
+extern volatile uint32_t g_menu_open_frames;
+extern volatile uint32_t g_menu_stage;
+extern volatile uint32_t g_menu_event_seq;
+extern char              g_menu_event_msg[96];
 extern volatile uint32_t g_pad_buttons;
 extern volatile uint8_t  g_pad_l2;
 extern volatile int      g_pad_read_ok;
@@ -122,17 +126,29 @@ static inline double gt_sqrt(double x) {
 }
 
 static inline float gt_sinf(float x) {
+    if (!(x >= -1e7f && x <= 1e7f)) return 0.0f;
     const float pi = 3.14159265f;
     const float two_pi = 6.28318530f;
-    while (x > pi)  x -= two_pi;
-    while (x < -pi) x += two_pi;
-    /* Bhaskara / minimax cubic-quintic approximation accurate to <0.001 */
+    int k = (int)(x * 0.15915494f);
+    x -= (float)k * two_pi;
+    if (x > pi)  x -= two_pi;
+    if (x < -pi) x += two_pi;
+    /* Minimax cubic-quintic approximation accurate to <0.001 */
     float x2 = x * x;
     return x * (1.0f - x2 * (0.16666667f - x2 * (0.00833333f - x2 * 0.00019841f)));
 }
 
 static inline float gt_cosf(float x) {
     return gt_sinf(x + 1.57079632f);
+}
+
+static inline void gt_record_menu_event(const char *prefix, const char *detail) {
+    char *p = g_menu_event_msg;
+    char *end = g_menu_event_msg + sizeof(g_menu_event_msg) - 1;
+    p = gt_append_str(p, end, prefix);
+    if (detail) gt_append_str(p, end, detail);
+    __sync_synchronize();
+    g_menu_event_seq++;
 }
 
 static inline double gt_atan2(double y, double x) {

@@ -106,7 +106,7 @@ typedef void    (*fn_get_all_actors_t)(void *world, void *uclass, TArray *out_ar
 typedef uint8_t (*fn_char_bool_t)(void *ch);
 typedef float   (*fn_char_float_t)(void *ch);
 typedef void   *(*fn_char_ptr_t)(void *ch);
-typedef void    (*fn_set_limbs_max_t)(void *health_comp);
+typedef void    (*fn_set_limbs_max_t)(void *health_comp, const uint8_t *limb_type);
 typedef uint8_t (*fn_inv_add_t)(void *inv, void *item);
 typedef void    (*fn_inv_put_hands_t)(void *inv, void *item, uint8_t inst, uint8_t force, uint8_t multi);
 typedef void    (*fn_cm_void_t)(void *cm);
@@ -212,11 +212,15 @@ static void apply_player_and_weapon_mods(void *pawn) {
                 *(float *)(hp + OFF_HEALTH_REM_REVIVE) = max_rev;
             }
         }
-        if (g_mods.req_heal_limbs || g_mods.inf_health_no_bleed) {
+        if (g_mods.req_heal_limbs || g_mods.inf_health_no_bleed || g_mods.god_mode) {
             void **hvt = *(void ***)hcomp;
             if (is_valid_ptr(hvt)) {
                 fn_set_limbs_max_t fn = (fn_set_limbs_max_t)hvt[VOFF_HEALTH_SET_LIMBS_MAX / 8];
-                if (is_valid_code_ptr((void *)fn)) fn(hcomp);
+                if (is_valid_code_ptr((void *)fn)) {
+                    for (uint8_t limb = 1; limb <= 5; limb++) {
+                        fn(hcomp, &limb);
+                    }
+                }
             }
             if (g_mods.req_heal_limbs) {
                 g_mods.req_heal_limbs = 0;
@@ -450,14 +454,19 @@ static void handle_armory(void *world, void *pawn) {
 
 typedef void (*fn_char_void_t)(void *ch);
 
+static bool g_ai_frozen_dirty = false;
+
 static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world, void *pc, void *pawn, uint32_t pad_buttons, uint8_t l2_analog) {
     bool do_surrender_all = (g_mods.req_surrender_all != 0);
     bool do_incap_all     = (g_mods.req_incapacitate_all != 0);
+    bool do_weaken_all    = (g_mods.req_weaken_all != 0);
     if (do_surrender_all) g_mods.req_surrender_all = 0;
     if (do_incap_all)     g_mods.req_incapacitate_all = 0;
+    if (do_weaken_all)    g_mods.req_weaken_all = 0;
 
+    bool do_freeze_pass = g_mods.freeze_ai || g_ai_frozen_dirty;
     if (!g_mods.hud_overlay && !g_mods.assist_enabled && !g_mods.non_lethal_bullets &&
-        !do_surrender_all && !do_incap_all) return;
+        !do_surrender_all && !do_incap_all && !do_weaken_all && !do_freeze_pass) return;
     if (!is_valid_uobject(world) || !is_valid_uobject(pc) || !is_valid_uobject(pawn)) return;
 
     int32_t sw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
@@ -575,6 +584,22 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
             }
         }
 
+        /* Direct Weaken All Hostiles (works even without CheatManager in Shipping) */
+        if (do_weaken_all && suspect && !dead && !arrested && is_valid_uobject(hcomp)) {
+            uint8_t *hp = (uint8_t *)hcomp;
+            float cur = *(float *)(hp + OFF_HEALTH_CURRENT);
+            if (cur > 5.0f) *(float *)(hp + OFF_HEALTH_CURRENT) = 5.0f;
+            incapped_cnt++;
+        }
+
+        /* Direct Freeze AI Movement (locks/restores MaxWalkSpeed on suspects & civilians) */
+        if (do_freeze_pass && (suspect || civ) && !dead) {
+            void *mv = *(void **)((uint8_t *)ch + OFF_CHAR_MOVEMENT);
+            if (is_valid_uobject(mv)) {
+                *(float *)((uint8_t *)mv + OFF_MOVE_MAX_WALK_SPEED) = g_mods.freeze_ai ? 0.0f : 320.0f;
+            }
+        }
+
         if (suspect && !dead && !arrested && !incapped) suspects_alive++;
         if (civ && !dead && !arrested && !incapped)     civs_alive++;
 
@@ -679,11 +704,16 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
         }
     }
 
+    if (do_freeze_pass) {
+        g_ai_frozen_dirty = g_mods.freeze_ai;
+    }
     if (do_surrender_all) {
         ron_notify_async_int("Forced ", surrendered_cnt, " Suspects to Surrender!");
     }
     if (do_incap_all) {
         ron_notify_async_int("Incapacitated ", incapped_cnt, " Suspects (Alive)!");
+    } else if (do_weaken_all) {
+        ron_notify_async_int("Weakened ", incapped_cnt, " Hostiles to 5 HP!");
     }
 
     g_mods.live_suspects_alive = suspects_alive;

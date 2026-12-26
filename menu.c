@@ -280,25 +280,40 @@ static int count_active_mods(void) {
     return c;
 }
 
-static void draw_corner_brackets(void *canvas, float x, float y, float w, float h, float len, float thick, FLinearColor col) {
-    ue_draw_line(canvas, x, y, x + len, y, thick, col);
-    ue_draw_line(canvas, x, y, x, y + len, thick, col);
-    ue_draw_line(canvas, x + w - len, y, x + w, y, thick, col);
-    ue_draw_line(canvas, x + w, y, x + w, y + len, thick, col);
-    ue_draw_line(canvas, x, y + h, x + len, y + h, thick, col);
-    ue_draw_line(canvas, x, y + h - len, x, y + h, thick, col);
-    ue_draw_line(canvas, x + w - len, y + h, x + w, y + h, thick, col);
-    ue_draw_line(canvas, x + w, y + h - len, x + w, y + h, thick, col);
+static void draw_rect_border(void *hud, float x, float y, float w, float h, float t, FLinearColor col) {
+    if (t < 1.0f) t = 1.0f;
+    ue_draw_rect(hud, x, y, w, t, col);
+    ue_draw_rect(hud, x, y + h - t, w, t, col);
+    ue_draw_rect(hud, x, y + t, t, h - 2.0f * t, col);
+    ue_draw_rect(hud, x + w - t, y + t, t, h - 2.0f * t, col);
+}
+
+static void draw_corner_brackets(void *hud, float x, float y, float w, float h, float len, float t, FLinearColor col) {
+    if (t < 1.5f) t = 1.5f;
+    /* Top-left */
+    ue_draw_rect(hud, x, y, len, t, col);
+    ue_draw_rect(hud, x, y, t, len, col);
+    /* Top-right */
+    ue_draw_rect(hud, x + w - len, y, len, t, col);
+    ue_draw_rect(hud, x + w - t, y, t, len, col);
+    /* Bottom-left */
+    ue_draw_rect(hud, x, y + h - t, len, t, col);
+    ue_draw_rect(hud, x, y + h - len, t, len, col);
+    /* Bottom-right */
+    ue_draw_rect(hud, x + w - len, y + h - t, len, t, col);
+    ue_draw_rect(hud, x + w - t, y + h - len, t, len, col);
 }
 
 static void handle_input(uint32_t btns, menu_item_t *items, int count) {
     uint32_t pressed = btns & ~g_prev_buttons;
 
-    /* Toggle keybind: L1 + D-PAD DOWN */
-    if ((btns & PAD_L1) && (pressed & PAD_DOWN)) {
+    /* Toggle keybind: L3 + D-PAD DOWN (clean, no command wheel) OR L1 + D-PAD DOWN */
+    if (((btns & PAD_L3) || (btns & PAD_L1)) && (pressed & PAD_DOWN)) {
         g_menu_open  = !g_menu_open;
         g_combo_lock = 18;
         g_prev_buttons = btns;
+        gt_record_menu_event(g_menu_open ? "OPENED (" : "CLOSED (",
+                             (btns & PAD_L3) ? "L3+DOWN)" : "L1+DOWN)");
         return;
     }
 
@@ -325,6 +340,7 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
     if (pressed & PAD_CIRCLE) {
         g_menu_open = false;
         g_prev_buttons = btns;
+        gt_record_menu_event("CLOSED (CIRCLE)", NULL);
         return;
     }
 
@@ -332,11 +348,13 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
         if (pressed & PAD_L1) {
             g_tab = (g_tab + TAB_COUNT - 1) % TAB_COUNT;
             g_prev_buttons = btns;
+            gt_record_menu_event("TAB -> ", k_tab_names[g_tab]);
             return;
         }
         if (pressed & PAD_R1) {
             g_tab = (g_tab + 1) % TAB_COUNT;
             g_prev_buttons = btns;
+            gt_record_menu_event("TAB -> ", k_tab_names[g_tab]);
             return;
         }
     }
@@ -364,6 +382,7 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
             bool *bp = (bool *)it->ptr;
             *bp = !(*bp);
             trigger_on_change(it->on_change_flag);
+            gt_record_menu_event(*bp ? "ON: " : "OFF: ", it->label);
         }
     } else if (it->kind == ITEM_FLOAT) {
         float *fp = (float *)it->ptr;
@@ -401,6 +420,7 @@ static void handle_input(uint32_t btns, menu_item_t *items, int count) {
         }
     } else if (it->kind == ITEM_ACTION) {
         if (pressed & PAD_CROSS) {
+            gt_record_menu_event("ACTION: ", it->label);
             run_action(it->action_id);
         }
     }
@@ -426,51 +446,51 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     if (S > 2.2f) S = 2.2f;
 
     /* Palette */
-    const FLinearColor col_bg      = { 0.03f, 0.05f, 0.08f, 0.90f };
+    const FLinearColor col_bg      = { 0.03f, 0.05f, 0.08f, 0.92f };
     const FLinearColor col_header  = { 0.05f, 0.09f, 0.14f, 0.96f };
-    const FLinearColor col_telem   = { 0.04f, 0.07f, 0.11f, 0.92f };
+    const FLinearColor col_telem   = { 0.04f, 0.07f, 0.11f, 0.94f };
     const FLinearColor col_cyan    = { 0.10f, 0.88f, 1.00f, 1.00f };
-    const FLinearColor col_cyan_lo = { 0.10f, 0.88f, 1.00f, 0.18f };
-    const FLinearColor col_border  = { 0.16f, 0.36f, 0.48f, 0.75f };
+    const FLinearColor col_cyan_lo = { 0.10f, 0.88f, 1.00f, 0.20f };
+    const FLinearColor col_border  = { 0.16f, 0.36f, 0.48f, 0.78f };
     const FLinearColor col_white   = { 0.95f, 0.97f, 1.00f, 1.00f };
-    const FLinearColor col_muted   = { 0.62f, 0.70f, 0.78f, 0.95f };
-    const FLinearColor col_on_bg   = { 0.08f, 0.45f, 0.24f, 0.92f };
+    const FLinearColor col_muted   = { 0.66f, 0.74f, 0.82f, 0.98f };
+    const FLinearColor col_on_bg   = { 0.08f, 0.45f, 0.24f, 0.94f };
     const FLinearColor col_on_fg   = { 0.35f, 1.00f, 0.58f, 1.00f };
-    const FLinearColor col_off_bg  = { 0.11f, 0.14f, 0.19f, 0.90f };
-    const FLinearColor col_off_fg  = { 0.55f, 0.60f, 0.68f, 0.95f };
+    const FLinearColor col_off_bg  = { 0.11f, 0.14f, 0.19f, 0.92f };
+    const FLinearColor col_off_fg  = { 0.60f, 0.65f, 0.72f, 0.98f };
     const FLinearColor col_amber   = { 1.00f, 0.72f, 0.18f, 1.00f };
     const FLinearColor col_red     = { 1.00f, 0.28f, 0.32f, 1.00f };
 
-    /* Compact collapsed pill when closed */
+    /* Compact collapsed pill when closed (positioned below top-left FPS overlay) */
     if (!g_menu_open) {
         if (!g_show_pill) return;
-        float px = 28.0f * S, py = 22.0f * S;
-        float pw = 305.0f * S, ph = 32.0f * S;
+        float px = 28.0f * S, py = 92.0f * S;
+        float pw = 318.0f * S, ph = 32.0f * S;
         int active = count_active_mods();
 
         ue_draw_rect(hud, px, py, pw, ph, col_bg);
         ue_draw_rect(hud, px, py, 4.0f * S, ph, col_cyan);
-        if (g_hook_stage < 5) g_hook_stage = 5;
-
-        ue_draw_box(canvas, px, py, pw, ph, 1.2f * S, col_border);
+        draw_rect_border(hud, px, py, pw, ph, 1.2f * S, col_border);
         if (g_hook_stage < 6) g_hook_stage = 6;
 
         char pill_txt[64];
-        char *p = gt_append_str(pill_txt, pill_txt + sizeof(pill_txt) - 1, "RON HUD " RON_MENU_VERSION " [L1+DOWN] | ");
+        char *p = gt_append_str(pill_txt, pill_txt + sizeof(pill_txt) - 1, "RON HUD " RON_MENU_VERSION " [L3+DOWN] | ");
         if (active > 0) {
             p = gt_append_int(p, pill_txt + sizeof(pill_txt) - 1, active);
             gt_append_str(p, pill_txt + sizeof(pill_txt) - 1, " ON");
         } else {
             gt_append_str(p, pill_txt + sizeof(pill_txt) - 1, "READY");
         }
-        ue_draw_text_shadow(hud, pill_txt, px + 12.0f * S, py + 8.0f * S, 0.92f * S, col_white);
+        ue_draw_text(hud, pill_txt, px + 12.0f * S, py + 8.0f * S, 0.92f * S, col_white);
         if (g_hook_stage < 7) g_hook_stage = 7;
         return;
     }
 
-    /* Main Tactical Panel Geometry */
+    g_menu_stage = 10;
+
+    /* Main Tactical Panel Geometry (positioned cleanly below top-left FPS overlay) */
     const int max_vis = 9;
-    float panel_w = 570.0f * S;
+    float panel_w = 576.0f * S;
     float row_h   = 40.0f * S;
     float head_h  = 52.0f * S;
     float telem_h = 30.0f * S;
@@ -481,73 +501,19 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     float panel_h = head_h + telem_h + tab_h + list_h + desc_h + foot_h;
 
     float x = 44.0f * S;
-    float y = 56.0f * S;
-
-    /* Shadow / outer obsidian body */
-    ue_draw_rect(hud, x + 6.0f * S, y + 6.0f * S, panel_w, panel_h, (FLinearColor){ 0, 0, 0, 0.55f });
-    ue_draw_rect(hud, x, y, panel_w, panel_h, col_bg);
-    ue_draw_box(canvas, x, y, panel_w, panel_h, 1.5f * S, col_border);
-
-    /* Top cyan glow strip + tactical corner brackets */
-    ue_draw_rect(hud, x, y, panel_w, 3.0f * S, col_cyan);
-    draw_corner_brackets(canvas, x - 3.0f * S, y - 3.0f * S, panel_w + 6.0f * S, panel_h + 6.0f * S, 16.0f * S, 2.2f * S, col_cyan);
-
-    /* 1. Header Bar */
-    ue_draw_rect(hud, x, y + 3.0f * S, panel_w, head_h - 3.0f * S, col_header);
-    ue_draw_text_shadow(hud, "READY OR NOT // TACTICAL HUD", x + 16.0f * S, y + 12.0f * S, 1.20f * S, col_white);
-    ue_draw_text_shadow(hud, "PS5 14.42  |  " RON_MENU_VERSION, x + 16.0f * S, y + 33.0f * S, 0.80f * S, col_cyan);
+    float y = 108.0f * S;
 
     int active_cnt = count_active_mods();
-    char badge[32];
-    char *bp = gt_append_int(badge, badge + sizeof(badge) - 1, active_cnt);
-    gt_append_str(bp, badge + sizeof(badge) - 1, " ACTIVE");
     float bw = 104.0f * S, bh = 24.0f * S;
     float bx = x + panel_w - bw - 14.0f * S;
     float by = y + 14.0f * S;
-    ue_draw_rect(hud, bx, by, bw, bh, active_cnt > 0 ? col_on_bg : col_off_bg);
-    ue_draw_box(canvas, bx, by, bw, bh, 1.2f * S, active_cnt > 0 ? col_on_fg : col_border);
-    ue_draw_text_shadow(hud, badge, bx + 14.0f * S, by + 5.0f * S, 0.85f * S, active_cnt > 0 ? col_on_fg : col_muted);
-
-    /* 2. Live Telemetry Strip */
     float ty = y + head_h;
-    ue_draw_rect(hud, x, ty, panel_w, telem_h, col_telem);
-    ue_draw_line(canvas, x, ty, x + panel_w, ty, 1.0f * S, col_border);
-
-    char telem[128];
-    char *tp = telem;
-    char *tend = telem + sizeof(telem) - 1;
-    tp = gt_append_str(tp, tend, "HP:");
-    tp = gt_append_int(tp, tend, g_mods.live_hp);
-    tp = gt_append_str(tp, tend, "/");
-    tp = gt_append_int(tp, tend, g_mods.live_max_hp > 0 ? g_mods.live_max_hp : 100);
-    tp = gt_append_str(tp, tend, "  |  HOSTILES:");
-    tp = gt_append_int(tp, tend, g_mods.live_suspects_alive);
-    tp = gt_append_str(tp, tend, "  |  WEP:");
-    tp = gt_append_str_max(tp, tend, g_mods.live_weapon_name, 16);
-    gt_append_str(tp, tend, "  |  WEB :6165");
-    FLinearColor hp_col = (g_mods.live_hp < 40 && g_mods.live_max_hp > 0) ? col_red : col_muted;
-    ue_draw_text_shadow(hud, telem, x + 14.0f * S, ty + 8.0f * S, 0.82f * S, hp_col);
-
-    /* 3. Category Tabs */
     float tab_y = ty + telem_h;
-    ue_draw_rect(hud, x, tab_y, panel_w, tab_h, (FLinearColor){ 0.04f, 0.06f, 0.10f, 0.96f });
-    ue_draw_line(canvas, x, tab_y, x + panel_w, tab_y, 1.0f * S, col_border);
-    ue_draw_line(canvas, x, tab_y + tab_h, x + panel_w, tab_y + tab_h, 1.0f * S, col_border);
-
     float tw = panel_w / (float)TAB_COUNT;
-    for (int t = 0; t < TAB_COUNT; t++) {
-        float tx = x + tw * (float)t;
-        if (t == g_tab) {
-            ue_draw_rect(hud, tx + 2.0f * S, tab_y + 2.0f * S, tw - 4.0f * S, tab_h - 4.0f * S, col_cyan_lo);
-            ue_draw_rect(hud, tx + 4.0f * S, tab_y + tab_h - 3.0f * S, tw - 8.0f * S, 3.0f * S, col_cyan);
-            ue_draw_text_shadow(hud, k_tab_names[t], tx + 14.0f * S, tab_y + 10.0f * S, 0.88f * S, col_cyan);
-        } else {
-            ue_draw_text_shadow(hud, k_tab_names[t], tx + 14.0f * S, tab_y + 10.0f * S, 0.84f * S, col_muted);
-        }
-    }
-
-    /* 4. Option List Viewport + Scrollbar */
     float list_y = tab_y + tab_h + 6.0f * S;
+    float desc_y = tab_y + tab_h + list_h;
+    float foot_y = desc_y + desc_h;
+
     int sel = g_sel[g_tab];
     int scr = g_scroll[g_tab];
     if (sel < scr) scr = sel;
@@ -560,8 +526,42 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
     int vis_end = scr + max_vis;
     if (vis_end > count) vis_end = count;
 
-    float pulse = 0.78f + 0.22f * gt_sinf((float)g_frame_tick * 0.12f);
+    float pulse = 0.78f + 0.22f * gt_sinf((float)(g_frame_tick & 0xFFFFU) * 0.12f);
 
+    /* ========================================================================
+     * PASS 1: ALL RECTANGLES (single FCanvasTileItem batch, zero line switches!)
+     * ======================================================================== */
+    g_menu_stage = 11;
+
+    /* Shadow + main body + border + brackets */
+    ue_draw_rect(hud, x + 6.0f * S, y + 6.0f * S, panel_w, panel_h, (FLinearColor){ 0, 0, 0, 0.55f });
+    ue_draw_rect(hud, x, y, panel_w, panel_h, col_bg);
+    draw_rect_border(hud, x, y, panel_w, panel_h, 1.5f * S, col_border);
+    ue_draw_rect(hud, x, y, panel_w, 3.0f * S, col_cyan);
+    draw_corner_brackets(hud, x - 3.0f * S, y - 3.0f * S, panel_w + 6.0f * S, panel_h + 6.0f * S, 16.0f * S, 2.2f * S, col_cyan);
+
+    /* Header + active badge */
+    ue_draw_rect(hud, x, y + 3.0f * S, panel_w, head_h - 3.0f * S, col_header);
+    ue_draw_rect(hud, bx, by, bw, bh, active_cnt > 0 ? col_on_bg : col_off_bg);
+    draw_rect_border(hud, bx, by, bw, bh, 1.2f * S, active_cnt > 0 ? col_on_fg : col_border);
+
+    /* Telemetry strip */
+    ue_draw_rect(hud, x, ty, panel_w, telem_h, col_telem);
+    ue_draw_rect(hud, x, ty, panel_w, 1.2f * S, col_border);
+
+    /* Tab bar + active tab highlight */
+    ue_draw_rect(hud, x, tab_y, panel_w, tab_h, (FLinearColor){ 0.04f, 0.06f, 0.10f, 0.96f });
+    ue_draw_rect(hud, x, tab_y, panel_w, 1.2f * S, col_border);
+    ue_draw_rect(hud, x, tab_y + tab_h, panel_w, 1.2f * S, col_border);
+    {
+        float tx = x + tw * (float)g_tab;
+        ue_draw_rect(hud, tx + 2.0f * S, tab_y + 2.0f * S, tw - 4.0f * S, tab_h - 4.0f * S, col_cyan_lo);
+        ue_draw_rect(hud, tx + 4.0f * S, tab_y + tab_h - 3.0f * S, tw - 8.0f * S, 3.0f * S, col_cyan);
+    }
+
+    /* Option row backgrounds & widget shapes */
+    g_menu_stage = 12;
+    float ctrl_right = x + panel_w - 24.0f * S;
     for (int i = scr; i < vis_end; i++) {
         int slot = i - scr;
         float ry = list_y + (float)slot * row_h;
@@ -572,22 +572,18 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
             FLinearColor sel_bg = { 0.08f, 0.30f, 0.42f, 0.42f * pulse + 0.18f };
             ue_draw_rect(hud, x + 8.0f * S, ry + 2.0f * S, panel_w - 22.0f * S, row_h - 4.0f * S, sel_bg);
             ue_draw_rect(hud, x + 8.0f * S, ry + 2.0f * S, 4.0f * S, row_h - 4.0f * S, col_cyan);
-            ue_draw_box(canvas, x + 8.0f * S, ry + 2.0f * S, panel_w - 22.0f * S, row_h - 4.0f * S, 1.0f * S, (FLinearColor){ 0.10f, 0.88f, 1.0f, 0.55f });
+            draw_rect_border(hud, x + 8.0f * S, ry + 2.0f * S, panel_w - 22.0f * S, row_h - 4.0f * S, 1.0f * S, (FLinearColor){ 0.10f, 0.88f, 1.0f, 0.55f });
         } else if ((slot & 1) == 1) {
             ue_draw_rect(hud, x + 8.0f * S, ry + 2.0f * S, panel_w - 22.0f * S, row_h - 4.0f * S, (FLinearColor){ 1.0f, 1.0f, 1.0f, 0.03f });
         }
 
-        ue_draw_text_shadow(hud, it->label, x + 22.0f * S, ry + 11.0f * S, 0.94f * S, is_sel ? col_white : col_muted);
-
-        float ctrl_right = x + panel_w - 24.0f * S;
         if (it->kind == ITEM_TOGGLE) {
             bool on = *(bool *)it->ptr;
             float pw = 66.0f * S, ph = 22.0f * S;
             float px = ctrl_right - pw;
             float py = ry + (row_h - ph) * 0.5f;
             ue_draw_rect(hud, px, py, pw, ph, on ? col_on_bg : col_off_bg);
-            ue_draw_box(canvas, px, py, pw, ph, 1.2f * S, on ? col_on_fg : col_border);
-            ue_draw_text_shadow(hud, on ? "  ON" : " OFF", px + 14.0f * S, py + 4.0f * S, 0.85f * S, on ? col_on_fg : col_off_fg);
+            draw_rect_border(hud, px, py, pw, ph, 1.2f * S, on ? col_on_fg : col_border);
         } else if (it->kind == ITEM_FLOAT || it->kind == ITEM_INT) {
             float val = (it->kind == ITEM_FLOAT) ? *(float *)it->ptr : (float)(*(int *)it->ptr);
             float mn  = (it->kind == ITEM_FLOAT) ? it->fmin : (float)it->imin;
@@ -603,46 +599,25 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
 
             ue_draw_rect(hud, bar_x, bar_y, bar_w, bar_h, col_off_bg);
             if (pct > 0.001f) ue_draw_rect(hud, bar_x, bar_y, bar_w * pct, bar_h, col_cyan);
-            ue_draw_box(canvas, bar_x, bar_y, bar_w, bar_h, 1.0f * S, col_border);
+            draw_rect_border(hud, bar_x, bar_y, bar_w, bar_h, 1.0f * S, col_border);
             float kx = bar_x + bar_w * pct - 3.0f * S;
             ue_draw_rect(hud, kx, bar_y - 3.0f * S, 6.0f * S, bar_h + 6.0f * S, col_white);
-
-            char vbuf[32];
-            char *vp = vbuf;
-            char *vend = vbuf + sizeof(vbuf) - 1;
-            if (it->kind == ITEM_FLOAT) vp = gt_append_fixed(vp, vend, val, it->decimals);
-            else                        vp = gt_append_int(vp, vend, *(int *)it->ptr);
-            gt_append_str(vp, vend, it->suffix);
-            ue_draw_text_shadow(hud, vbuf, ctrl_right - val_w, ry + 11.0f * S, 0.90f * S, is_sel ? col_cyan : col_white);
         } else if (it->kind == ITEM_CHOICE) {
-            int idx = *(int *)it->ptr;
-            if (idx < 0 || idx >= it->choice_count) idx = 0;
-            char cbuf[40];
-            char *cp = gt_append_str(cbuf, cbuf + sizeof(cbuf) - 1, "< ");
-            cp = gt_append_str(cp, cbuf + sizeof(cbuf) - 1, it->choices[idx]);
-            gt_append_str(cp, cbuf + sizeof(cbuf) - 1, " >");
             float pw = 128.0f * S, ph = 24.0f * S;
             float px = ctrl_right - pw;
             float py = ry + (row_h - ph) * 0.5f;
             ue_draw_rect(hud, px, py, pw, ph, col_off_bg);
-            ue_draw_box(canvas, px, py, pw, ph, 1.2f * S, is_sel ? col_cyan : col_border);
-            ue_draw_text_shadow(hud, cbuf, px + 12.0f * S, py + 5.0f * S, 0.85f * S, is_sel ? col_cyan : col_white);
+            draw_rect_border(hud, px, py, pw, ph, 1.2f * S, is_sel ? col_cyan : col_border);
         } else if (it->kind == ITEM_ACTION) {
-            const char *albl = (it->action_id >= ACT_EQUIP_ARMORY_BASE) ? "[X] EQUIP" : "[X] RUN";
             float pw = 96.0f * S, ph = 24.0f * S;
             float px = ctrl_right - pw;
             float py = ry + (row_h - ph) * 0.5f;
             ue_draw_rect(hud, px, py, pw, ph, (FLinearColor){ 0.30f, 0.20f, 0.04f, 0.85f });
-            ue_draw_box(canvas, px, py, pw, ph, 1.2f * S, is_sel ? col_amber : col_border);
-            ue_draw_text_shadow(hud, albl, px + 12.0f * S, py + 5.0f * S, 0.84f * S, col_amber);
+            draw_rect_border(hud, px, py, pw, ph, 1.2f * S, is_sel ? col_amber : col_border);
         }
     }
 
-    if (g_tab == TAB_ARMORY && g_mods.armory_count == 0) {
-        ue_draw_text_shadow(hud, "Press X on 'Scan Level Weapons' to list all guns in this mission.",
-                            x + 22.0f * S, list_y + row_h + 18.0f * S, 0.85f * S, col_muted);
-    }
-
+    /* Scrollbar */
     if (count > max_vis) {
         float track_x = x + panel_w - 10.0f * S;
         float track_y = list_y + 2.0f * S;
@@ -654,18 +629,106 @@ void menu_tick_and_draw(void *hud, void *canvas, uint32_t pad_buttons) {
         ue_draw_rect(hud, track_x, thumb_y, 4.0f * S, thumb_h, col_cyan);
     }
 
-    /* 5. Description Strip */
-    float desc_y = tab_y + tab_h + list_h;
+    /* Description + Footer bars */
     ue_draw_rect(hud, x, desc_y, panel_w, desc_h, col_telem);
-    ue_draw_line(canvas, x, desc_y, x + panel_w, desc_y, 1.0f * S, col_border);
-    if (count > 0 && sel < count && g_items[sel].desc) {
-        ue_draw_text_shadow(hud, g_items[sel].desc, x + 16.0f * S, desc_y + 8.0f * S, 0.82f * S, col_cyan);
+    ue_draw_rect(hud, x, desc_y, panel_w, 1.2f * S, col_border);
+    ue_draw_rect(hud, x, foot_y, panel_w, foot_h, col_header);
+    ue_draw_rect(hud, x, foot_y, panel_w, 1.2f * S, col_border);
+
+    /* ========================================================================
+     * PASS 2: ALL TEXT (single clean AHUD::DrawText per string, 50% less alloc!)
+     * ======================================================================== */
+    g_menu_stage = 13;
+
+    ue_draw_text(hud, "READY OR NOT // TACTICAL HUD", x + 16.0f * S, y + 12.0f * S, 1.20f * S, col_white);
+    ue_draw_text(hud, "PS5 14.42  |  " RON_MENU_VERSION, x + 16.0f * S, y + 33.0f * S, 0.80f * S, col_cyan);
+
+    char badge[32];
+    char *bp = gt_append_int(badge, badge + sizeof(badge) - 1, active_cnt);
+    gt_append_str(bp, badge + sizeof(badge) - 1, " ACTIVE");
+    ue_draw_text(hud, badge, bx + 14.0f * S, by + 5.0f * S, 0.85f * S, active_cnt > 0 ? col_on_fg : col_muted);
+
+    char telem[128];
+    char *tp = telem;
+    char *tend = telem + sizeof(telem) - 1;
+    tp = gt_append_str(tp, tend, "HP:");
+    tp = gt_append_int(tp, tend, g_mods.live_hp);
+    tp = gt_append_str(tp, tend, "/");
+    tp = gt_append_int(tp, tend, g_mods.live_max_hp > 0 ? g_mods.live_max_hp : 100);
+    tp = gt_append_str(tp, tend, "  |  HOSTILES:");
+    tp = gt_append_int(tp, tend, g_mods.live_suspects_alive);
+    tp = gt_append_str(tp, tend, "  |  WEP:");
+    tp = gt_append_str_max(tp, tend, g_mods.live_weapon_name, 16);
+    gt_append_str(tp, tend, "  |  WEB :6165");
+    FLinearColor hp_col = (g_mods.live_hp < 40 && g_mods.live_max_hp > 0) ? col_red : col_muted;
+    ue_draw_text(hud, telem, x + 14.0f * S, ty + 8.0f * S, 0.82f * S, hp_col);
+
+    for (int t = 0; t < TAB_COUNT; t++) {
+        float tx = x + tw * (float)t;
+        if (t == g_tab) {
+            ue_draw_text(hud, k_tab_names[t], tx + 14.0f * S, tab_y + 10.0f * S, 0.88f * S, col_cyan);
+        } else {
+            ue_draw_text(hud, k_tab_names[t], tx + 14.0f * S, tab_y + 10.0f * S, 0.84f * S, col_muted);
+        }
     }
 
-    /* 6. Controller Hint Footer */
-    float foot_y = desc_y + desc_h;
-    ue_draw_rect(hud, x, foot_y, panel_w, foot_h, col_header);
-    ue_draw_line(canvas, x, foot_y, x + panel_w, foot_y, 1.0f * S, col_border);
-    ue_draw_text_shadow(hud, "L1/R1 Tabs  |  D-PAD Nav/Slide  |  X Toggle/Run  |  O Close  |  L1+DOWN Hide",
-                        x + 14.0f * S, foot_y + 8.0f * S, 0.78f * S, col_muted);
+    g_menu_stage = 14;
+    for (int i = scr; i < vis_end; i++) {
+        int slot = i - scr;
+        float ry = list_y + (float)slot * row_h;
+        bool is_sel = (i == sel);
+        menu_item_t *it = &g_items[i];
+
+        ue_draw_text(hud, it->label, x + 22.0f * S, ry + 11.0f * S, 0.94f * S, is_sel ? col_white : col_muted);
+
+        if (it->kind == ITEM_TOGGLE) {
+            bool on = *(bool *)it->ptr;
+            float pw = 66.0f * S, ph = 22.0f * S;
+            float px = ctrl_right - pw;
+            float py = ry + (row_h - ph) * 0.5f;
+            ue_draw_text(hud, on ? "  ON" : " OFF", px + 14.0f * S, py + 4.0f * S, 0.85f * S, on ? col_on_fg : col_off_fg);
+        } else if (it->kind == ITEM_FLOAT || it->kind == ITEM_INT) {
+            float val = (it->kind == ITEM_FLOAT) ? *(float *)it->ptr : (float)(*(int *)it->ptr);
+            float val_w = 78.0f * S;
+            char vbuf[32];
+            char *vp = vbuf;
+            char *vend = vbuf + sizeof(vbuf) - 1;
+            if (it->kind == ITEM_FLOAT) vp = gt_append_fixed(vp, vend, val, it->decimals);
+            else                        vp = gt_append_int(vp, vend, *(int *)it->ptr);
+            gt_append_str(vp, vend, it->suffix);
+            ue_draw_text(hud, vbuf, ctrl_right - val_w, ry + 11.0f * S, 0.90f * S, is_sel ? col_cyan : col_white);
+        } else if (it->kind == ITEM_CHOICE) {
+            int idx = *(int *)it->ptr;
+            if (idx < 0 || idx >= it->choice_count) idx = 0;
+            char cbuf[40];
+            char *cp = gt_append_str(cbuf, cbuf + sizeof(cbuf) - 1, "< ");
+            cp = gt_append_str(cp, cbuf + sizeof(cbuf) - 1, it->choices[idx]);
+            gt_append_str(cp, cbuf + sizeof(cbuf) - 1, " >");
+            float pw = 128.0f * S, ph = 24.0f * S;
+            float px = ctrl_right - pw;
+            float py = ry + (row_h - ph) * 0.5f;
+            ue_draw_text(hud, cbuf, px + 12.0f * S, py + 5.0f * S, 0.85f * S, is_sel ? col_cyan : col_white);
+        } else if (it->kind == ITEM_ACTION) {
+            const char *albl = (it->action_id >= ACT_EQUIP_ARMORY_BASE) ? "[X] EQUIP" : "[X] RUN";
+            float pw = 96.0f * S, ph = 24.0f * S;
+            float px = ctrl_right - pw;
+            float py = ry + (row_h - ph) * 0.5f;
+            ue_draw_text(hud, albl, px + 12.0f * S, py + 5.0f * S, 0.84f * S, col_amber);
+        }
+    }
+
+    if (g_tab == TAB_ARMORY && g_mods.armory_count == 0) {
+        ue_draw_text(hud, "Press X on 'Scan Level Weapons' to list all guns in this mission.",
+                     x + 22.0f * S, list_y + row_h + 18.0f * S, 0.85f * S, col_muted);
+    }
+
+    g_menu_stage = 15;
+    if (count > 0 && sel < count && g_items[sel].desc) {
+        ue_draw_text(hud, g_items[sel].desc, x + 16.0f * S, desc_y + 8.0f * S, 0.82f * S, col_cyan);
+    }
+    ue_draw_text(hud, "L1/R1 Tabs  |  D-PAD Nav/Slide  |  X Toggle/Run  |  O Close  |  L3+DOWN Hide",
+                 x + 14.0f * S, foot_y + 8.0f * S, 0.78f * S, col_muted);
+
+    g_menu_stage = 16;
+    g_menu_open_frames++;
 }

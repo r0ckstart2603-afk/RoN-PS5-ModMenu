@@ -37,11 +37,15 @@ extern int scePadReadState(int32_t handle, sce_pad_data_t *data);
 static volatile int32_t  g_pad_handle       = -1;
 static fn_post_render_t  g_orig_post_render = NULL;
 
-volatile uint32_t g_draw_frames = 0;
-volatile uint32_t g_hook_stage  = 0;
-volatile uint32_t g_pad_buttons = 0;
-volatile uint8_t  g_pad_l2      = 0;
-volatile int      g_pad_read_ok = 0;
+volatile uint32_t g_draw_frames      = 0;
+volatile uint32_t g_hook_stage       = 0;
+volatile uint32_t g_menu_open_frames = 0;
+volatile uint32_t g_menu_stage       = 0;
+volatile uint32_t g_menu_event_seq   = 0;
+char              g_menu_event_msg[96];
+volatile uint32_t g_pad_buttons      = 0;
+volatile uint8_t  g_pad_l2           = 0;
+volatile int      g_pad_read_ok      = 0;
 
 static volatile int32_t g_last_cw      = 0;
 static volatile int32_t g_last_ch      = 0;
@@ -235,17 +239,20 @@ int main(void) {
 
     /* Acquire & test DualSense on main thread BEFORE installing any HUD hook */
     refresh_pad_handle();
-    ron_notify("RoN Tactical HUD " RON_MENU_VERSION " READY!\nPress L1 + D-PAD DOWN\nWeb UI: :6165");
+    ron_notify("RoN Tactical HUD " RON_MENU_VERSION " READY!\nPress L3 + D-PAD DOWN (or L1+DOWN)\nWeb UI: :6165");
 
     /* Persistent 125 Hz loop: polls DualSense cleanly + maintains HUD PostRender hook */
-    void    *pending_hud   = NULL;
-    void    *last_diag_vp  = (void *)1;
-    void    *last_diag_w   = (void *)1;
-    void    *last_diag_pc  = (void *)1;
-    void    *last_diag_hud = (void *)1;
-    bool     logged_first  = false;
-    uint32_t last_stage    = 0;
-    uint32_t tick          = 0;
+    void    *pending_hud      = NULL;
+    void    *last_diag_vp     = (void *)1;
+    void    *last_diag_w      = (void *)1;
+    void    *last_diag_pc     = (void *)1;
+    void    *last_diag_hud    = (void *)1;
+    bool     logged_first     = false;
+    uint32_t last_stage       = 0;
+    uint32_t last_menu_seq    = 0;
+    uint32_t last_menu_stage  = 0;
+    uint32_t logged_open_mile = 0;
+    uint32_t tick             = 0;
 
     while (1) {
         poll_pad_main_thread(false);
@@ -257,12 +264,36 @@ int main(void) {
             ron_log("[STAGE] PostRender milestone=%u frames=%u", (unsigned)st, (unsigned)g_draw_frames);
         }
 
+        uint32_t mseq = g_menu_event_seq;
+        if (mseq != last_menu_seq) {
+            __sync_synchronize();
+            last_menu_seq = mseq;
+            ron_log("[MENU] %s (open_f=%u mstage=%u total_f=%u)",
+                    g_menu_event_msg, (unsigned)g_menu_open_frames,
+                    (unsigned)g_menu_stage, (unsigned)g_draw_frames);
+        }
+
+        uint32_t mst = g_menu_stage;
+        if (mst != last_menu_stage && g_menu_open_frames == 0) {
+            last_menu_stage = mst;
+            ron_log("[MENU-STAGE] first_open_stage=%u total_f=%u", (unsigned)mst, (unsigned)g_draw_frames);
+        }
+
+        uint32_t mof = g_menu_open_frames;
+        if ((mof >= 1 && logged_open_mile < 1) ||
+            (mof >= 10 && logged_open_mile < 10) ||
+            (mof >= 60 && logged_open_mile < 60)) {
+            logged_open_mile = (mof >= 60) ? 60 : (mof >= 10 ? 10 : 1);
+            ron_log("[MENU] Open render stable: open_frames=%u total_frames=%u",
+                    (unsigned)mof, (unsigned)g_draw_frames);
+        }
+
         if (!logged_first && g_draw_frames > 0) {
             logged_first = true;
             ron_log("[DRAW] First PostRender frame rendered! canvas=%dx%d fcanvas=%p (frames=%u stage=%u)",
                     (int)g_last_cw, (int)g_last_ch, (void *)g_last_fcanvas,
                     (unsigned)g_draw_frames, (unsigned)g_hook_stage);
-            ron_notify("RoN HUD " RON_MENU_VERSION " LIVE!\nPress L1 + D-PAD DOWN");
+            ron_notify("RoN HUD " RON_MENU_VERSION " LIVE!\nPress L3 + D-PAD DOWN (or L1+DOWN)");
         }
 
         if ((tick % 250) == 0 || g_pad_handle <= 0) {
