@@ -131,7 +131,9 @@ static uintptr_t find_eboot_base(void) {
  * GameThread Hook Callback: AHUD::DrawHUD()
  * ============================================================================ */
 
-volatile uint32_t g_draw_frames = 0;
+volatile uint32_t g_draw_frames   = 0;
+static volatile int32_t g_last_cw = 0;
+static volatile int32_t g_last_ch = 0;
 
 static void my_draw_hud(void *hud) {
     if (g_orig_draw_hud) {
@@ -143,10 +145,8 @@ static void my_draw_hud(void *hud) {
     if (!is_valid_ptr(canvas)) return;
 
     if (g_draw_frames == 0) {
-        int32_t sw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
-        int32_t sh = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEY);
-        ron_log("[DRAW] First DrawHUD frame rendered! canvas=%p (%dx%d)", canvas, sw, sh);
-        ron_notify("RoN HUD " RON_MENU_VERSION " HOOKED!\nPress L1 + D-PAD DOWN");
+        g_last_cw = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEX);
+        g_last_ch = *(int32_t *)((uint8_t *)canvas + OFF_CANVAS_SIZEY);
     }
     g_draw_frames++;
 
@@ -210,10 +210,20 @@ int main(void) {
     void *last_diag_w   = (void *)1;
     void *last_diag_pc  = (void *)1;
     void *last_diag_hud = (void *)1;
+    bool  logged_first  = false;
     int   pad_tick      = 0;
 
     while (1) {
-        if ((pad_tick++ % 12) == 0 || g_pad_handle <= 0) {
+        ron_flush_async_notify();
+
+        if (!logged_first && g_draw_frames > 0) {
+            logged_first = true;
+            ron_log("[DRAW] First DrawHUD frame rendered! canvas=%dx%d (frames=%u)",
+                    (int)g_last_cw, (int)g_last_ch, (unsigned)g_draw_frames);
+            ron_notify("RoN HUD " RON_MENU_VERSION " HOOKED!\nPress L1 + D-PAD DOWN");
+        }
+
+        if ((pad_tick++ % 20) == 0 || g_pad_handle <= 0) {
             refresh_pad_handle();
         }
 
@@ -245,6 +255,7 @@ int main(void) {
                             (unsigned long long)(fn_addr - g_eboot_base));
                     if (fn_addr >= g_eboot_base && fn_addr < g_eboot_base + 0x5700000ULL) {
                         g_draw_frames = 0;
+                        logged_first  = false;
                         ue_hook_hud(hud, my_draw_hud, &g_orig_draw_hud);
                     }
                 }
@@ -256,7 +267,7 @@ int main(void) {
             pending_hud = NULL;
         }
 
-        usleep(200000);
+        usleep(120000);
     }
 
     return 0;

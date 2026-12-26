@@ -164,17 +164,17 @@ static void apply_cheat_manager_flags(void *pc) {
         g_mods.req_weaken_all = 0;
         fn_cm_void_t fn = (fn_cm_void_t)(g_eboot_base + OFF_FN_CM_WEAKEN_ALL_ENEMIES);
         fn(cm);
-        ron_notify("All Hostiles Weakened!");
+        ron_notify_async("All Hostiles Weakened!");
     }
     if (g_mods.req_open_doors) {
         g_mods.req_open_doors = 0;
         fn_cm_void_t fn = (fn_cm_void_t)(g_eboot_base + OFF_FN_CM_OPEN_ALL_DOORS);
         fn(cm);
-        ron_notify("All Doors Opened!");
+        ron_notify_async("All Doors Opened!");
     }
     if (g_mods.req_enable_cheats) {
         g_mods.req_enable_cheats = 0;
-        ron_notify("UE5 CheatManager Active!");
+        ron_notify_async("UE5 CheatManager Active!");
     }
 }
 
@@ -211,7 +211,7 @@ static void apply_player_and_weapon_mods(void *pawn) {
             }
             if (g_mods.req_heal_limbs) {
                 g_mods.req_heal_limbs = 0;
-                ron_notify("All Limbs & Health Restored!");
+                ron_notify_async("All Limbs & Health Restored!");
             }
         }
     }
@@ -257,10 +257,14 @@ static void apply_player_and_weapon_mods(void *pawn) {
         if (is_valid_ptr(inv)) wep = *(void **)((uint8_t *)inv + OFF_INV_LAST_EQUIP_WEAPON);
     }
 
+    static void *last_named_wep = NULL;
     if (is_valid_ptr(wep)) {
-        char raw_nm[64];
-        ue_get_object_name(wep, raw_nm, sizeof(raw_nm));
-        clean_weapon_name(raw_nm, g_mods.live_weapon_name, sizeof(g_mods.live_weapon_name));
+        if (wep != last_named_wep) {
+            last_named_wep = wep;
+            char raw_nm[64];
+            ue_get_object_name(wep, raw_nm, sizeof(raw_nm));
+            clean_weapon_name(raw_nm, g_mods.live_weapon_name, sizeof(g_mods.live_weapon_name));
+        }
 
         wep_backup_t *bk = get_or_save_wep_backup(wep);
         uint8_t *wp = (uint8_t *)wep;
@@ -385,7 +389,7 @@ static void handle_armory(void *world, void *pawn) {
             }
             if (is_valid_ptr(arr.Data)) ffree(arr.Data);
         }
-        ron_notify("Armory Scanned: %d Weapons Found", g_mods.armory_count);
+        ron_notify_async("Armory Scanned: %d Weapons Found", g_mods.armory_count);
     }
 
     int idx = g_mods.req_equip_armory_idx;
@@ -399,7 +403,7 @@ static void handle_armory(void *world, void *pawn) {
                 fn_inv_put_hands_t put_fn = (fn_inv_put_hands_t)(g_eboot_base + OFF_FN_INV_PUT_IN_HANDS);
                 add_fn(inv, target_wep);
                 put_fn(inv, target_wep, 1, 1, 1);
-                ron_notify("Equipped: %s", g_mods.armory[idx].name);
+                ron_notify_async("Equipped: %s", g_mods.armory[idx].name);
             }
         }
     }
@@ -633,10 +637,10 @@ static void run_tactical_overlay_and_assist(void *hud, void *canvas, void *world
     }
 
     if (do_surrender_all) {
-        ron_notify("Forced %d Suspects to Surrender!", surrendered_cnt);
+        ron_notify_async("Forced %d Suspects to Surrender!", surrendered_cnt);
     }
     if (do_incap_all) {
-        ron_notify("Incapacitated %d Suspects (Alive)!", incapped_cnt);
+        ron_notify_async("Incapacitated %d Suspects (Alive)!", incapped_cnt);
     }
 
     g_mods.live_suspects_alive = suspects_alive;

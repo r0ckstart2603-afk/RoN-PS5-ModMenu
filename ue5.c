@@ -37,6 +37,9 @@ void ron_log(const char *fmt, ...) {
     pthread_mutex_unlock(&g_log_mu);
 }
 
+static char         g_async_msg[256];
+static volatile int g_async_pending = 0;
+
 void ron_notify(const char *fmt, ...) {
     notify_req_t req;
     memset(&req, 0, sizeof(req));
@@ -46,6 +49,24 @@ void ron_notify(const char *fmt, ...) {
     va_end(ap);
     sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
     ron_log("[NOTIFY] %s", req.message);
+}
+
+void ron_notify_async(const char *fmt, ...) {
+    if (g_async_pending) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_async_msg, sizeof(g_async_msg) - 1, fmt, ap);
+    va_end(ap);
+    g_async_msg[sizeof(g_async_msg) - 1] = '\0';
+    __sync_synchronize();
+    g_async_pending = 1;
+}
+
+void ron_flush_async_notify(void) {
+    if (!g_async_pending) return;
+    __sync_synchronize();
+    ron_notify("%s", g_async_msg);
+    g_async_pending = 0;
 }
 
 static inline void *rd_ptr(const void *base, uint32_t off) {
@@ -196,7 +217,8 @@ typedef void *(*fn_get_ws_t)(void *world, uint8_t a, uint8_t b);
 typedef void (*fn_set_td_t)(void *ws, float td);
 typedef uint8_t (*fn_set_fov_t)(float fov);
 typedef void (*fn_exec_cmd_t)(void *world_ctx, const FString *cmd, void *pc);
-typedef void (*fn_fname_to_str_t)(const FName *fn, FString *out);
+/* FString FName::ToString() const — SysV x86-64 sret passes FString* out in RDI, const FName* this in RSI! */
+typedef void (*fn_fname_to_str_t)(FString *out, const FName *fn);
 typedef void (*fn_fmem_free_t)(void *ptr);
 typedef void (*fn_enable_cheats_t)(void *pc);
 
@@ -263,9 +285,9 @@ void ue_get_object_name(void *uobj, char *out_buf, size_t out_sz) {
     const FName *fn_ptr = (const FName *)((const uint8_t *)uobj + OFF_UOBJECT_NAME);
     FString fs = { NULL, 0, 0 };
     fn_fname_to_str_t to_str = (fn_fname_to_str_t)(g_eboot_base + OFF_FN_FNAME_TOSTRING);
-    to_str(fn_ptr, &fs);
+    to_str(&fs, fn_ptr);
 
-    if (is_valid_ptr(fs.Data) && fs.Num > 0) {
+    if (is_valid_ptr(fs.Data) && fs.Num > 0 && fs.Num < 2048) {
         size_t len = (size_t)fs.Num;
         if (len > out_sz - 1) len = out_sz - 1;
         size_t j = 0;
@@ -291,13 +313,15 @@ void ue_enable_cheats(void *pc) {
 
 /* ============================================================================
  * Safe Heap VTable Shadow Hook on AHUD (zero .text modification!)
+ * Preserves 4 negative prefix slots (offset-to-top / RTTI) before vtable[0].
  * ============================================================================ */
 
-#define HUD_VTABLE_SLOTS 512
+#define HUD_VTABLE_PREFIX 4
+#define HUD_VTABLE_SLOTS  320
 
 static void        *g_hooked_hud   = NULL;
 static void       **g_orig_vtable  = NULL;
-static void        *g_shadow_vt[HUD_VTABLE_SLOTS];
+static void        *g_shadow_vt_raw[HUD_VTABLE_PREFIX + HUD_VTABLE_SLOTS];
 
 void *ue_current_hooked_hud(void) {
     return g_hooked_hud;
@@ -307,8 +331,9 @@ bool ue_hook_hud(void *hud, fn_draw_hud_t hook_fn, fn_draw_hud_t *out_orig) {
     if (!is_valid_ptr(hud) || !hook_fn) return false;
     if (hud == g_hooked_hud) return true;
 
+    void **shadow_vt = &g_shadow_vt_raw[HUD_VTABLE_PREFIX];
     void **orig_vt = *(void ***)hud;
-    if (!is_valid_ptr(orig_vt) || orig_vt == g_shadow_vt) {
+    if (!is_valid_ptr(orig_vt) || orig_vt == shadow_vt) {
         ron_log("[HOOK-FAIL] hud=%p orig_vt=%p (invalid or already shadow)", hud, (void *)orig_vt);
         return false;
     }
@@ -322,22 +347,24 @@ bool ue_hook_hud(void *hud, fn_draw_hud_t hook_fn, fn_draw_hud_t *out_orig) {
         return false;
     }
 
-    /* Copy full vtable into heap shadow and swap ONLY DrawHUD slot */
-    memcpy(g_shadow_vt, orig_vt, sizeof(g_shadow_vt));
-    g_shadow_vt[idx] = (void *)hook_fn;
+    /* Copy prefix [-4..-1] + vtable [0..319] into shadow and swap ONLY DrawHUD slot */
+    memcpy(g_shadow_vt_raw, orig_vt - HUD_VTABLE_PREFIX, sizeof(g_shadow_vt_raw));
+    shadow_vt[idx] = (void *)hook_fn;
 
     g_orig_vtable = orig_vt;
     g_hooked_hud  = hud;
     if (out_orig) *out_orig = (fn_draw_hud_t)orig_fn;
 
-    *(void ***)hud = g_shadow_vt;
+    __sync_synchronize();
+    *(void ***)hud = shadow_vt;
     ron_log("[HOOK] AHUD %p hooked via shadow vtable (orig DrawHUD=%p)", hud, orig_fn);
     return true;
 }
 
 void ue_unhook_hud(void) {
+    void **shadow_vt = &g_shadow_vt_raw[HUD_VTABLE_PREFIX];
     if (is_valid_ptr(g_hooked_hud) && is_valid_ptr(g_orig_vtable)) {
-        if (*(void ***)g_hooked_hud == g_shadow_vt) {
+        if (*(void ***)g_hooked_hud == shadow_vt) {
             *(void ***)g_hooked_hud = g_orig_vtable;
         }
     }

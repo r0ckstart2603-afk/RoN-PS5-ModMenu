@@ -52,3 +52,5 @@ void *ue_current_hooked_hud(void);
 /* Logging & Notifications */
 void ron_log(const char *fmt, ...);
 void ron_notify(const char *fmt, ...);
+void ron_notify_async(const char *fmt, ...);
+void ron_flush_async_notify(void);
